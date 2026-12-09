@@ -1,0 +1,12 @@
+D:/code-project/AAA-myproject/Code/build/UsbDebugVerify/CMakeFiles/Code.dir
+D:/code-project/AAA-myproject/Code/build/UsbDebugVerify/CMakeFiles/edit_cache.dir
+D:/code-project/AAA-myproject/Code/build/UsbDebugVerify/CMakeFiles/rebuild_cache.dir
+D:/code-project/AAA-myproject/Code/build/UsbDebugVerify/cmake/stm32cubemx/CMakeFiles/STM32_Drivers.dir
+D:/code-project/AAA-myproject/Code/build/UsbDebugVerify/cmake/stm32cubemx/CMakeFiles/USB_Device_Library.dir
+D:/code-project/AAA-myproject/Code/build/UsbDebugVerify/cmake/stm32cubemx/CMakeFiles/edit_cache.dir
+D:/code-project/AAA-myproject/Code/build/UsbDebugVerify/cmake/stm32cubemx/CMakeFiles/rebuild_cache.dir
+D:/code-project/AAA-myproject/Code/build/UsbDebugVerify/FreeRTOS/CMakeFiles/freertos_kernel.dir
+D:/code-project/AAA-myproject/Code/build/UsbDebugVerify/FreeRTOS/CMakeFiles/edit_cache.dir
+D:/code-project/AAA-myproject/Code/build/UsbDebugVerify/FreeRTOS/CMakeFiles/rebuild_cache.dir
+D:/code-project/AAA-myproject/Code/build/UsbDebugVerify/User/CMakeFiles/edit_cache.dir
+D:/code-project/AAA-myproject/Code/build/UsbDebugVerify/User/CMakeFiles/rebuild_cache.dir
