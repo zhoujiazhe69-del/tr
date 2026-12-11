@@ -20,6 +20,8 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE
     Device/USB/usb_debug.c
 
     Lib/qmath.c
+
+    ../test/chassis/wheel_test.c
 )
 
 target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE
@@ -34,6 +36,7 @@ target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/Alogorithm
     ${CMAKE_CURRENT_SOURCE_DIR}/Lib
     ${CMAKE_CURRENT_SOURCE_DIR}/BSP 
+    ${CMAKE_CURRENT_SOURCE_DIR}/../test/chassis
 )
 
 target_link_libraries(${CMAKE_PROJECT_NAME}

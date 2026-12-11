@@ -35,6 +35,7 @@
 #include "remote_revice.h"
 #include "chassis_control.h"
 #include "freertos_start.h"
+#include "wheel_test.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -134,6 +135,9 @@ int main(void)
   // imu_attitude = IMU_Attitude_Get();
 
   //freertos_start();
+
+  // 逐轮点动测试，确认完轮子方向后删除，注意先把车架起来
+  // Wheel_Test_Run();
 
   /*============================*/
 
