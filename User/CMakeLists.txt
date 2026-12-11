@@ -22,6 +22,9 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE
     Lib/qmath.c
 
     ../test/chassis/wheel_test.c
+
+    ../vofa+/vofa.cpp
+    ../vofa+/vofa_demo.cpp
 )
 
 target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE
@@ -37,6 +40,7 @@ target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/Lib
     ${CMAKE_CURRENT_SOURCE_DIR}/BSP 
     ${CMAKE_CURRENT_SOURCE_DIR}/../test/chassis
+    ${CMAKE_CURRENT_SOURCE_DIR}/../vofa+
 )
 
 target_link_libraries(${CMAKE_PROJECT_NAME}

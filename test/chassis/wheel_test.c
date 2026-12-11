@@ -1,7 +1,17 @@
 #include "wheel_test.h"
 #include "main.h"
 #include "dji_motor.h"
+#include "vofa.h"
 #include <stdio.h>
+
+// 1 = 逐轮数据走 VOFA+ 波形（USB CDC），0 = 走 printf 文本
+#define WHEEL_TEST_VOFA 1U
+
+#if WHEEL_TEST_VOFA
+#define WHEEL_TEST_LOG(...) ((void)0)
+#else
+#define WHEEL_TEST_LOG(...) printf(__VA_ARGS__)
+#endif
 
 // 按 LF、RF、LB、RB 顺序填四个电调 ID，0 表示还没填
 static const uint8_t wheel_test_id[4] = {0U, 0U, 0U, 0U};
@@ -35,18 +45,25 @@ static void Wheel_Test_Hold(DJI_Motor_t *motor, int16_t target, uint32_t ticks, 
     for (tick = 0U; tick < ticks; tick++)
     {
         CAN1_Send_DJI_Motor(motor, SPEED_CONTROL);
+#if WHEEL_TEST_VOFA
+        Vofa_Send3((float)target, (float)motor->speed, (float)motor->current);
+#endif
         HAL_Delay(10U);
     }
 
+#if WHEEL_TEST_VOFA
+    (void)stage;
+#else
     printf("  %s target=%d speed=%d current=%d\r\n",
            stage, target, motor->speed, motor->current);
+#endif
 }
 
 void Wheel_Test_Run(void)
 {
     uint8_t index;
 
-    printf("\r\n===== wheel test start =====\r\n");
+    WHEEL_TEST_LOG("\r\n===== wheel test start =====\r\n");
 
     for (index = 0U; index < 4U; index++)
     {
@@ -54,17 +71,17 @@ void Wheel_Test_Run(void)
 
         if (motor == NULL)
         {
-            printf("wheel %u: id %u not configured\r\n",
-                   (unsigned int)index, (unsigned int)wheel_test_id[index]);
+            WHEEL_TEST_LOG("wheel %u: id %u not configured\r\n",
+                           (unsigned int)index, (unsigned int)wheel_test_id[index]);
             continue;
         }
 
-        printf("wheel %u: id %u\r\n", (unsigned int)index, (unsigned int)wheel_test_id[index]);
+        WHEEL_TEST_LOG("wheel %u: id %u\r\n", (unsigned int)index, (unsigned int)wheel_test_id[index]);
 
         Wheel_Test_Hold(motor, 1000, WHEEL_TEST_TICKS, "forward");
         Wheel_Test_Hold(motor, -1000, WHEEL_TEST_TICKS, "reverse");
         Wheel_Test_Hold(motor, 0, 50U, "stop");
     }
 
-    printf("===== wheel test done =====\r\n");
+    WHEEL_TEST_LOG("===== wheel test done =====\r\n");
 }
