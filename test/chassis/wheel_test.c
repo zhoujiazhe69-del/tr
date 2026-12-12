@@ -4,7 +4,7 @@
 #include "vofa.h"
 #include <stdio.h>
 
-// 1 = 逐轮数据走 VOFA+ 波形（USB CDC），0 = 走 printf 文本
+// 1 = 逐轮数据走 VOFA+ 波形（无线 USART1），0 = 走 printf 文本
 #define WHEEL_TEST_VOFA 1U
 
 #if WHEEL_TEST_VOFA
@@ -62,6 +62,9 @@ static void Wheel_Test_Hold(DJI_Motor_t *motor, int16_t target, uint32_t ticks, 
 void Wheel_Test_Run(void)
 {
     uint8_t index;
+
+    // 无线调参走 USART1；用 USB 时改成 VOFA_TRANSPORT_USB
+    Vofa_SetTransport(VOFA_TRANSPORT_UART1);
 
     WHEEL_TEST_LOG("\r\n===== wheel test start =====\r\n");
 

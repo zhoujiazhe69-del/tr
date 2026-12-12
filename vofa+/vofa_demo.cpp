@@ -10,6 +10,9 @@ extern "C" void Vofa_Demo_Run(void)
 {
     float phase = 0.0f;
 
+    // 无线调参走 USART1；用 USB 时改成 VOFA_TRANSPORT_USB
+    Vofa_SetTransport(VOFA_TRANSPORT_UART1);
+
     for (;;)
     {
         Vofa_Send3(std::sin(phase), std::sin(phase * 2.0f), std::sin(phase * 0.5f));
