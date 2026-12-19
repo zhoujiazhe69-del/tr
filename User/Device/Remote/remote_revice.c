@@ -1,48 +1,36 @@
 #include "remote_revice.h"
 
-#define RC_RX_BUF_SIZE                   64U                    //64字节大小缓冲区接收CRSF数据流
+#include <stddef.h>
 
-#define CRSF_ADDRESS                     0xC8U                  //CRSF地址
-#define CRSF_LEN_RC_CHANNELS             0x18U                  //RC通道数据长度
-#define CRSF_TYPE_RC_CHANNELS_PACKED     0x16U                  //RC通道打包数据类型
-#define CRSF_RC_FRAME_SIZE               26U                    //RC帧大小，长度字段值24+地址1字节+长度字段1字节=26字节
-#define CRSF_MAX_FRAME_SIZE              64U                    //最大帧大小
-#define CRSF_CRC_POLY                    0xD5U                  //CRC多项式
+#include "bsp_uart.h"
 
-static uint8_t rx_buff[RC_RX_BUF_SIZE];                         //DMA原始接收缓冲区
-static uint8_t rx_parse_buff[RC_RX_BUF_SIZE];                   //解析缓冲区，处理DMA回绕情况
-static uint16_t rx_dma_position;                                //记录处理到的DMA缓冲区位置
-static uint8_t rc_rx_started;                                   //接收状态标志
+#define CRSF_ADDRESS                     0xC8U   // CRSF 地址
+#define CRSF_LEN_RC_CHANNELS             0x18U   // RC 通道数据长度
+#define CRSF_TYPE_RC_CHANNELS_PACKED     0x16U   // RC 通道打包数据类型
+#define CRSF_MAX_FRAME_SIZE              64U    // 最大帧长，字节
 
-static uint8_t crsf_frame[CRSF_MAX_FRAME_SIZE];                 //组装完整CRSF帧的缓冲区
-static uint8_t crsf_index;                                      //记录收到多少字节，下一个字节要写入的位置，达到预期长度后进行解码
-static uint16_t crsf_expected_size;                             //记录预期的CRSF帧长度，收到长度字段后计算得到
+#define RC_CHANNEL_CENTER                992    // 通道中点，原始计数
+#define RC_RIGHT_X_CENTER                960    // 右摇杆 X 中点，原始计数
+#define RC_STICK_DEAD_ZONE               5      // 摇杆死区半宽，原始计数
+#define RC_A_B_DEAD_ZONE                 50     // CH5、CH8 死区半宽，原始计数
+#define RC_GEAR_MID_MIN                  594    // 其他三档开关的中档下边界
+#define RC_GEAR_MID_MAX                  1394   // 其他三档开关的中档上边界
+
+static uint8_t rc_rx_started;
+static volatile bool rc_has_frame;
+
+static uint8_t crsf_frame[CRSF_MAX_FRAME_SIZE];  // CRSF 组帧缓冲区
+static uint8_t crsf_index;                      // 下一字节的写入位置
+static uint16_t crsf_expected_size;             // 含地址和长度字段的预期帧长
 
 volatile ELRS_t Elrs;
 
-/*-----------------------------------------------------启动接收DMA，UART出错后重新挂载DMA------------------------------------------------*/
+/*---------------------------------------------------------------启动和恢复 DMA 接收---------------------------------------------------------------*/
+static void RC_Process_RxBuffer(const uint8_t *data, uint16_t len);
+
 static void RC_Start_DMA(void)
 {
-    __HAL_UART_CLEAR_PEFLAG(&huart7);
-    __HAL_UART_CLEAR_FEFLAG(&huart7);
-    __HAL_UART_CLEAR_NEFLAG(&huart7);
-    __HAL_UART_CLEAR_OREFLAG(&huart7);
-    __HAL_UART_CLEAR_IDLEFLAG(&huart7);
-
-    rx_dma_position = 0U;
-    
-    if (HAL_UARTEx_ReceiveToIdle_DMA(&huart7, rx_buff, sizeof(rx_buff)) == HAL_OK)
-    {
-        if (huart7.hdmarx != NULL)
-        {
-            __HAL_DMA_DISABLE_IT(huart7.hdmarx, DMA_IT_HT);
-        }
-        rc_rx_started = 1U;
-    }
-    else
-    {
-        rc_rx_started = 0U;
-    }
+    rc_rx_started = BSP_UART_StartReceive(BSP_UART_REMOTE, RC_Process_RxBuffer) == BSP_OK;
 }
 
 static void RC_Reset_Crsf_Parser(void)
@@ -59,14 +47,20 @@ void RC_Receive(void)
         RC_Start_DMA();
     }
 }
-/*---------------------------------------------------------------处理摇杆、拨档、按键值----------------------------------------------------*/
-static void RC_Gear_Change(int16_t *value)
+
+bool RC_HasFrame(void)
 {
-    if (*value < 594)
+    return rc_has_frame;
+}
+
+/*---------------------------------------------------------------处理摇杆、拨档、按键值----------------------------------------------------*/
+static void RC_Gear_Change(int16_t *value, int16_t mid_min, int16_t mid_max)
+{
+    if (*value < mid_min)
     {
         *value = 1;
     }
-    else if (*value < 1395)
+    else if (*value <= mid_max)
     {
         *value = 2;
     }
@@ -76,28 +70,30 @@ static void RC_Gear_Change(int16_t *value)
     }
 }
 
-static void RC_Key_Change(int16_t *value)
+static void RC_Key_Change(int16_t *value, int16_t threshold)
 {
-    *value = (*value > 992) ? 1 : 0;
+    *value = (*value > threshold) ? 1 : 0;
 }
 
 static void RC_Dead_Zone(int16_t *value)
 {
-    if ((*value >= -5) && (*value <= 5))
+    if ((*value >= -RC_STICK_DEAD_ZONE) && (*value <= RC_STICK_DEAD_ZONE))
     {
         *value = 0;
     }
 }
+
 /*-----------------------------------------------------------------------解析RC帧--------------------------------------------------------*/
 static void RC_Frame_Analysis(const uint8_t *data_buff)
 {
-    int16_t channels[16];
-
-    if ((data_buff[0] != CRSF_ADDRESS)|| (data_buff[1] != CRSF_LEN_RC_CHANNELS)|| (data_buff[2] != CRSF_TYPE_RC_CHANNELS_PACKED))
+    if ((data_buff[0] != CRSF_ADDRESS) ||
+        (data_buff[1] != CRSF_LEN_RC_CHANNELS) ||
+        (data_buff[2] != CRSF_TYPE_RC_CHANNELS_PACKED))
     {
         return;
     }
 
+    int16_t channels[16] = {0};                 // 保留通道保持为 0
     channels[0] = (int16_t)(((data_buff[3] >> 0) | (data_buff[4] << 8)) & 0x07FFU);
     channels[1] = (int16_t)(((data_buff[4] >> 3) | (data_buff[5] << 5)) & 0x07FFU);
     channels[2] = (int16_t)(((data_buff[5] >> 6) | (data_buff[6] << 2) | (data_buff[7] << 10)) & 0x07FFU);
@@ -111,30 +107,31 @@ static void RC_Frame_Analysis(const uint8_t *data_buff)
     channels[10] = (int16_t)(((data_buff[16] >> 6) | (data_buff[17] << 2) | (data_buff[18] << 10)) & 0x07FFU);
     channels[11] = (int16_t)(((data_buff[18] >> 1) | (data_buff[19] << 7)) & 0x07FFU);
 
-    channels[0] -= 960;
-    channels[1] -= 992;
-    channels[2] -= 992;
-    channels[3] -= 992;
-    channels[9] -= 992;
-    channels[11] -= 992;
+    channels[0] -= RC_RIGHT_X_CENTER;
+    channels[1] -= RC_CHANNEL_CENTER;
+    channels[2] -= RC_CHANNEL_CENTER;
+    channels[3] -= RC_CHANNEL_CENTER;
+    channels[9] -= RC_CHANNEL_CENTER;
+    channels[11] -= RC_CHANNEL_CENTER;
 
-    RC_Gear_Change(&channels[5]);
-    RC_Gear_Change(&channels[6]);
-    RC_Gear_Change(&channels[7]);
-    RC_Gear_Change(&channels[8]);
+    RC_Gear_Change(&channels[5], RC_GEAR_MID_MIN, RC_GEAR_MID_MAX);
+    RC_Gear_Change(&channels[6], RC_GEAR_MID_MIN, RC_GEAR_MID_MAX);
+    RC_Gear_Change(&channels[8], RC_GEAR_MID_MIN, RC_GEAR_MID_MAX);
 
     RC_Dead_Zone(&channels[0]);
     RC_Dead_Zone(&channels[1]);
     RC_Dead_Zone(&channels[2]);
     RC_Dead_Zone(&channels[3]);
 
-    RC_Key_Change(&channels[4]);
-    RC_Key_Change(&channels[10]);
+    RC_Key_Change(&channels[4], RC_CHANNEL_CENTER + RC_A_B_DEAD_ZONE);
+    RC_Key_Change(&channels[7], RC_CHANNEL_CENTER + RC_A_B_DEAD_ZONE);
+    RC_Key_Change(&channels[10], RC_CHANNEL_CENTER);
 
     for (uint8_t index = 0U; index < 16U; index++)
     {
         Elrs.ch[index] = channels[index];
     }
+    rc_has_frame = true;
 }
 
 /*---------------------------------------------------按字节寻找帧头、读取长度并组装完整 CRSF 帧---------------------------------------------*/
@@ -148,7 +145,7 @@ static void RC_Process_RxByte(uint8_t byte)
         }
         return;
     }
-    
+
     crsf_frame[crsf_index++] = byte;
 
     if (crsf_index == 2U)
@@ -170,47 +167,16 @@ static void RC_Process_RxByte(uint8_t byte)
 
 static void RC_Process_RxBuffer(const uint8_t *data, uint16_t len)
 {
+    if (data == NULL)
+    {
+        RC_Reset_Crsf_Parser();
+        rc_has_frame = false;
+        rc_rx_started = 0U;
+        return;
+    }
+
     for (uint16_t index = 0U; index < len; index++)
     {
         RC_Process_RxByte(data[index]);
-    }
-}
-/*------------------------------------------------------------------中断处理----------------------------------------------------------------*/
-void HAL_UARTEx_RxEventCallback(UART_HandleTypeDef *huart, uint16_t size)
-{
-    uint16_t received = 0U;
-    if (huart->Instance != UART7)
-    {
-        return;
-    }
-    if (size > RC_RX_BUF_SIZE)
-    {
-        size = RC_RX_BUF_SIZE;
-    }
-    if (size > rx_dma_position)//没回绕
-    {
-        received = size - rx_dma_position;
-        memcpy(rx_parse_buff, &rx_buff[rx_dma_position], received);
-    }
-    else if (size < rx_dma_position)//回绕
-    {
-        uint16_t tail_length = RC_RX_BUF_SIZE - rx_dma_position;
-        memcpy(rx_parse_buff, &rx_buff[rx_dma_position], tail_length);
-        memcpy(&rx_parse_buff[tail_length], rx_buff, size);
-        received = tail_length + size;
-    }
-    rx_dma_position = (size == RC_RX_BUF_SIZE) ? 0U : size;
-
-    if (received > 0U)
-    {
-        RC_Process_RxBuffer(rx_parse_buff, received);
-    }
-}
-
-void HAL_UART_ErrorCallback(UART_HandleTypeDef *huart)
-{
-    if (huart->Instance == UART7)
-    {
-        rc_rx_started = 0U;
     }
 }

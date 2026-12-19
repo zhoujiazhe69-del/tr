@@ -112,7 +112,7 @@ static void DJI_Motor_Get_Protocol(const DJI_Motor_t *motor, DJI_Motor_Protocol_
 /*--------------------------------------------------------计算速度环或位置速度串级环----------------------------------------------------------*/
 static int16_t DJI_Motor_Control_Calc(DJI_Motor_t *motor, DJI_Control_Mode_e control_mode, float output_max)
 {
-    float output;
+    float output = 0.0f;
 
     if (control_mode == ANGLE_CONTROL)
     {
@@ -247,6 +247,7 @@ static void DJI_Motor_Feedback_Update(DJI_Motor_t *motor, const uint8_t receive_
     }
 
     DJI_Motor_Total_Angle_Update(motor);
+    motor->feedback_count++;
 }
 
 /*------------------------------------------------------------接收并解析BSP CAN报文------------------------------------------------------------*/

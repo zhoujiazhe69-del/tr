@@ -76,6 +76,7 @@ static uint8_t BSP_CAN_DLC_To_Length(uint32_t dlc)
         return 1U;
     }
     else if (dlc == FDCAN_DLC_BYTES_2)
+    
     {
         return 2U;
     }

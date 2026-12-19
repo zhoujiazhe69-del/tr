@@ -1,4 +1,6 @@
 #include "bmi088.h"
+#include "bsp_spi.h"
+#include "bsp_time.h"
 
 static const bmi088_reg_config_t BMI088_Accel_Config[] =
 {
@@ -20,44 +22,12 @@ static const bmi088_reg_config_t BMI088_Gyro_Config[] =
     {BMI088_GYRO_IO_MAP,    BMI088_GYRO_DRDY_TO_INT3,    BMI088_GYRO_IO_MAP_ERROR},
 };
 
-/*---------------------------------------------------------------DWT微秒延时初始化---------------------------------------------------------------*/
-static void BMI088_DWT_Init(void)
-{
-    CoreDebug->DEMCR |= CoreDebug_DEMCR_TRCENA_Msk;
-    DWT->CYCCNT = 0U;
-    DWT->CTRL |= DWT_CTRL_CYCCNTENA_Msk;
-}
-
-/*-------------------------------------------------------------------微秒延时-------------------------------------------------------------------*/
-static void BMI088_Delay_us(uint32_t delay_us)
-{
-    uint32_t start;
-    uint32_t cycles;
-
-    if (delay_us == 0U)
-    {
-        return;
-    }
-
-    if ((DWT->CTRL & DWT_CTRL_CYCCNTENA_Msk) == 0U)
-    {
-        BMI088_DWT_Init();
-    }
-
-    cycles = (uint32_t)(((uint64_t)SystemCoreClock * delay_us) / 1000000ULL);
-    start = DWT->CYCCNT;
-
-    while ((uint32_t)(DWT->CYCCNT - start) < cycles)
-    {
-    }
-}
-
 /*-----------------------------------------------------------------SPI字节收发-----------------------------------------------------------------*/
 static uint8_t BMI088_SPI_Transmit_Byte(uint8_t transmit_data, uint8_t *receive_data)
 {
     uint8_t data = 0U;
 
-    if (HAL_SPI_TransmitReceive(&hspi2, &transmit_data, &data, 1U, BMI088_SPI_TIMEOUT_MS) != HAL_OK)
+    if (BSP_SPI_TransferByte(transmit_data, &data, BMI088_SPI_TIMEOUT_MS) != BSP_OK)
     {
         return BMI088_SPI_ERROR;
     }
@@ -75,13 +45,13 @@ static uint8_t BMI088_Accel_Write_Single_Reg(uint8_t reg, uint8_t data)
 {
     uint8_t error;
 
-    HAL_GPIO_WritePin(BMI088_ACC_CS_GPIO_Port, BMI088_ACC_CS_Pin, GPIO_PIN_RESET);
+    (void)BSP_SPI_Select(BSP_SPI_IMU_ACCEL, true);
     error = BMI088_SPI_Transmit_Byte(reg, NULL);
     if (error == BMI088_OK)
     {
         error = BMI088_SPI_Transmit_Byte(data, NULL);
     }
-    HAL_GPIO_WritePin(BMI088_ACC_CS_GPIO_Port, BMI088_ACC_CS_Pin, GPIO_PIN_SET);
+    (void)BSP_SPI_Select(BSP_SPI_IMU_ACCEL, false);
 
     return error;
 }
@@ -96,7 +66,7 @@ static uint8_t BMI088_Accel_Read_Single_Reg(uint8_t reg, uint8_t *data)
         return BMI088_BAD_ARGUMENT;
     }
 
-    HAL_GPIO_WritePin(BMI088_ACC_CS_GPIO_Port, BMI088_ACC_CS_Pin, GPIO_PIN_RESET);
+    (void)BSP_SPI_Select(BSP_SPI_IMU_ACCEL, true);
     error = BMI088_SPI_Transmit_Byte((uint8_t)(reg | BMI088_SPI_READ), NULL);
     if (error == BMI088_OK)
     {
@@ -106,7 +76,7 @@ static uint8_t BMI088_Accel_Read_Single_Reg(uint8_t reg, uint8_t *data)
     {
         error = BMI088_SPI_Transmit_Byte(BMI088_SPI_DUMMY, data);
     }
-    HAL_GPIO_WritePin(BMI088_ACC_CS_GPIO_Port, BMI088_ACC_CS_Pin, GPIO_PIN_SET);
+    (void)BSP_SPI_Select(BSP_SPI_IMU_ACCEL, false);
 
     return error;
 }
@@ -122,7 +92,7 @@ static uint8_t BMI088_Accel_Read_Multi_Reg(uint8_t reg, uint8_t *data, uint8_t l
         return BMI088_BAD_ARGUMENT;
     }
 
-    HAL_GPIO_WritePin(BMI088_ACC_CS_GPIO_Port, BMI088_ACC_CS_Pin, GPIO_PIN_RESET);
+    (void)BSP_SPI_Select(BSP_SPI_IMU_ACCEL, true);
     error = BMI088_SPI_Transmit_Byte((uint8_t)(reg | BMI088_SPI_READ), NULL);
     if (error == BMI088_OK)
     {
@@ -133,7 +103,7 @@ static uint8_t BMI088_Accel_Read_Multi_Reg(uint8_t reg, uint8_t *data, uint8_t l
     {
         error = BMI088_SPI_Transmit_Byte(BMI088_SPI_DUMMY, &data[index]);
     }
-    HAL_GPIO_WritePin(BMI088_ACC_CS_GPIO_Port, BMI088_ACC_CS_Pin, GPIO_PIN_SET);
+    (void)BSP_SPI_Select(BSP_SPI_IMU_ACCEL, false);
 
     return error;
 }
@@ -143,13 +113,13 @@ static uint8_t BMI088_Gyro_Write_Single_Reg(uint8_t reg, uint8_t data)
 {
     uint8_t error;
 
-    HAL_GPIO_WritePin(BMI088_GYRO_CS_GPIO_Port, BMI088_GYRO_CS_Pin, GPIO_PIN_RESET);
+    (void)BSP_SPI_Select(BSP_SPI_IMU_GYRO, true);
     error = BMI088_SPI_Transmit_Byte(reg, NULL);
     if (error == BMI088_OK)
     {
         error = BMI088_SPI_Transmit_Byte(data, NULL);
     }
-    HAL_GPIO_WritePin(BMI088_GYRO_CS_GPIO_Port, BMI088_GYRO_CS_Pin, GPIO_PIN_SET);
+    (void)BSP_SPI_Select(BSP_SPI_IMU_GYRO, false);
 
     return error;
 }
@@ -164,13 +134,13 @@ static uint8_t BMI088_Gyro_Read_Single_Reg(uint8_t reg, uint8_t *data)
         return BMI088_BAD_ARGUMENT;
     }
 
-    HAL_GPIO_WritePin(BMI088_GYRO_CS_GPIO_Port, BMI088_GYRO_CS_Pin, GPIO_PIN_RESET);
+    (void)BSP_SPI_Select(BSP_SPI_IMU_GYRO, true);
     error = BMI088_SPI_Transmit_Byte((uint8_t)(reg | BMI088_SPI_READ), NULL);
     if (error == BMI088_OK)
     {
         error = BMI088_SPI_Transmit_Byte(BMI088_SPI_DUMMY, data);
     }
-    HAL_GPIO_WritePin(BMI088_GYRO_CS_GPIO_Port, BMI088_GYRO_CS_Pin, GPIO_PIN_SET);
+    (void)BSP_SPI_Select(BSP_SPI_IMU_GYRO, false);
 
     return error;
 }
@@ -186,13 +156,13 @@ static uint8_t BMI088_Gyro_Read_Multi_Reg(uint8_t reg, uint8_t *data, uint8_t le
         return BMI088_BAD_ARGUMENT;
     }
 
-    HAL_GPIO_WritePin(BMI088_GYRO_CS_GPIO_Port, BMI088_GYRO_CS_Pin, GPIO_PIN_RESET);
+    (void)BSP_SPI_Select(BSP_SPI_IMU_GYRO, true);
     error = BMI088_SPI_Transmit_Byte((uint8_t)(reg | BMI088_SPI_READ), NULL);
     for (index = 0U; (index < length) && (error == BMI088_OK); index++)
     {
         error = BMI088_SPI_Transmit_Byte(BMI088_SPI_DUMMY, &data[index]);
     }
-    HAL_GPIO_WritePin(BMI088_GYRO_CS_GPIO_Port, BMI088_GYRO_CS_Pin, GPIO_PIN_SET);
+    (void)BSP_SPI_Select(BSP_SPI_IMU_GYRO, false);
 
     return error;
 }
@@ -210,35 +180,35 @@ static uint8_t BMI088_Accel_Init(void)
     {
         return error;
     }
-    BMI088_Delay_us(BMI088_COM_WAIT_US);
+    BSP_DelayUs(BMI088_COM_WAIT_US);
 
     error = BMI088_Accel_Read_Single_Reg(BMI088_ACC_CHIP_ID, &register_data);
     if (error != BMI088_OK)
     {
         return error;
     }
-    BMI088_Delay_us(BMI088_COM_WAIT_US);
+    BSP_DelayUs(BMI088_COM_WAIT_US);
 
     error = BMI088_Accel_Write_Single_Reg(BMI088_ACC_SOFTRESET, BMI088_SOFTRESET_VALUE);
     if (error != BMI088_OK)
     {
         return error;
     }
-    HAL_Delay(BMI088_RESET_WAIT_MS);
+    BSP_DelayMs(BMI088_RESET_WAIT_MS);
 
     error = BMI088_Accel_Read_Single_Reg(BMI088_ACC_CHIP_ID, &register_data);
     if (error != BMI088_OK)
     {
         return error;
     }
-    BMI088_Delay_us(BMI088_COM_WAIT_US);
+    BSP_DelayUs(BMI088_COM_WAIT_US);
 
     error = BMI088_Accel_Read_Single_Reg(BMI088_ACC_CHIP_ID, &register_data);
     if (error != BMI088_OK)
     {
         return error;
     }
-    BMI088_Delay_us(BMI088_COM_WAIT_US);
+    BSP_DelayUs(BMI088_COM_WAIT_US);
 
     if (register_data != BMI088_ACC_CHIP_ID_VALUE)
     {
@@ -253,14 +223,14 @@ static uint8_t BMI088_Accel_Init(void)
         {
             return error;
         }
-        BMI088_Delay_us(BMI088_COM_WAIT_US);
+        BSP_DelayUs(BMI088_COM_WAIT_US);
 
         error = BMI088_Accel_Read_Single_Reg(BMI088_Accel_Config[index].reg, &register_data);
         if (error != BMI088_OK)
         {
             return error;
         }
-        BMI088_Delay_us(BMI088_COM_WAIT_US);
+        BSP_DelayUs(BMI088_COM_WAIT_US);
 
         if (register_data != BMI088_Accel_Config[index].value)
         {
@@ -283,35 +253,35 @@ static uint8_t BMI088_Gyro_Init(void)
     {
         return error;
     }
-    BMI088_Delay_us(BMI088_COM_WAIT_US);
+    BSP_DelayUs(BMI088_COM_WAIT_US);
 
     error = BMI088_Gyro_Read_Single_Reg(BMI088_GYRO_CHIP_ID, &register_data);
     if (error != BMI088_OK)
     {
         return error;
     }
-    BMI088_Delay_us(BMI088_COM_WAIT_US);
+    BSP_DelayUs(BMI088_COM_WAIT_US);
 
     error = BMI088_Gyro_Write_Single_Reg(BMI088_GYRO_SOFTRESET, BMI088_SOFTRESET_VALUE);
     if (error != BMI088_OK)
     {
         return error;
     }
-    HAL_Delay(BMI088_RESET_WAIT_MS);
+    BSP_DelayMs(BMI088_RESET_WAIT_MS);
 
     error = BMI088_Gyro_Read_Single_Reg(BMI088_GYRO_CHIP_ID, &register_data);
     if (error != BMI088_OK)
     {
         return error;
     }
-    BMI088_Delay_us(BMI088_COM_WAIT_US);
+    BSP_DelayUs(BMI088_COM_WAIT_US);
 
     error = BMI088_Gyro_Read_Single_Reg(BMI088_GYRO_CHIP_ID, &register_data);
     if (error != BMI088_OK)
     {
         return error;
     }
-    BMI088_Delay_us(BMI088_COM_WAIT_US);
+    BSP_DelayUs(BMI088_COM_WAIT_US);
 
     if (register_data != BMI088_GYRO_CHIP_ID_VALUE)
     {
@@ -326,14 +296,14 @@ static uint8_t BMI088_Gyro_Init(void)
         {
             return error;
         }
-        BMI088_Delay_us(BMI088_COM_WAIT_US);
+        BSP_DelayUs(BMI088_COM_WAIT_US);
 
         error = BMI088_Gyro_Read_Single_Reg(BMI088_Gyro_Config[index].reg, &register_data);
         if (error != BMI088_OK)
         {
             return error;
         }
-        BMI088_Delay_us(BMI088_COM_WAIT_US);
+        BSP_DelayUs(BMI088_COM_WAIT_US);
 
         if (register_data != BMI088_Gyro_Config[index].value)
         {
@@ -349,10 +319,10 @@ uint8_t BMI088_Init(void)
 {
     uint8_t error;
 
-    BMI088_DWT_Init();
-    HAL_GPIO_WritePin(BMI088_ACC_CS_GPIO_Port, BMI088_ACC_CS_Pin, GPIO_PIN_SET);
-    HAL_GPIO_WritePin(BMI088_GYRO_CS_GPIO_Port, BMI088_GYRO_CS_Pin, GPIO_PIN_SET);
-    BMI088_Delay_us(BMI088_COM_WAIT_US);
+    BSP_TimeInit();
+    (void)BSP_SPI_Select(BSP_SPI_IMU_ACCEL, false);
+    (void)BSP_SPI_Select(BSP_SPI_IMU_GYRO, false);
+    BSP_DelayUs(BMI088_COM_WAIT_US);
 
     error = BMI088_Accel_Init();
     if (error != BMI088_OK)

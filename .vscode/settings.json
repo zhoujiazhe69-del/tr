@@ -1,4 +1,7 @@
 {
     "python.analysis.stubPath": "C:\\Users\\xie06\\.kendryte\\k230_canmv_pylance\\ccbe6ad0bc0a450e\\typings",
-    "C_Cpp.errorSquiggles": "disabled"
+    "C_Cpp.errorSquiggles": "disabled",
+    "serialFlash.firmware": "build/hc04-probe/f407-entry-check/F407-HC04-App-M2006-GripZero35rpm.bin",
+    "serialFlash.port": "/dev/ttyUSB0",
+    "serialFlash.resetMode": "dtr-low-rts-high"
 }

@@ -4,8 +4,6 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
-#include "main.h"
-#include "spi.h"
 
 #define BMI088_OK                         0x00U
 #define BMI088_ACC_PWR_CTRL_ERROR         0x01U

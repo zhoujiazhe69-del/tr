@@ -1,4 +1,5 @@
 #include "usb_debug.h"
+#include "bsp_usb.h"
 
 static uint8_t usb_debug_tx_queue[USB_DEBUG_TX_QUEUE_SIZE];
 static volatile uint16_t usb_debug_tx_head;
@@ -65,15 +66,14 @@ void USB_Debug_Process(void)
     uint16_t queued_length;
     uint16_t index;
     uint16_t queue_position;
-    uint8_t transmit_result;
+    BSP_Status transmit_result;
 
     if (usb_debug_tx_active)
     {
         return;
     }
 
-    if ((hUsbDeviceHS.dev_state != USBD_STATE_CONFIGURED) ||
-        (hUsbDeviceHS.pClassData == NULL))
+    if (!BSP_USB_IsConfigured())
     {
         return;
     }
@@ -99,8 +99,8 @@ void USB_Debug_Process(void)
 
     usb_debug_tx_length = queued_length;
     usb_debug_tx_active = true;
-    transmit_result = CDC_Transmit_HS(usb_debug_tx_packet, queued_length);
-    if (transmit_result != USBD_OK)
+    transmit_result = BSP_USB_Transmit(usb_debug_tx_packet, queued_length);
+    if (transmit_result != BSP_OK)
     {
         usb_debug_tx_length = 0U;
         usb_debug_tx_active = false;

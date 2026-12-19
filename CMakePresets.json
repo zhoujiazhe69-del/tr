@@ -6,26 +6,69 @@
             "hidden": true,
             "generator": "Ninja",
             "binaryDir": "${sourceDir}/build/${presetName}",
-		    "toolchainFile": "${sourceDir}/cmake/gcc-arm-none-eabi.cmake",
+            "toolchainFile": "${sourceDir}/cmake/gcc-arm-none-eabi.cmake",
             "cacheVariables": {
+                "BOARD": "h723"
             }
         },
         {
-            "name": "Debug",
+            "name": "h723-debug",
             "inherits": "default",
             "cacheVariables": {
                 "CMAKE_BUILD_TYPE": "Debug"
             }
         },
         {
-            "name": "Release",
+            "name": "h723-release",
             "inherits": "default",
             "cacheVariables": {
                 "CMAKE_BUILD_TYPE": "Release"
             }
+        },
+        {
+            "name": "f407-debug",
+            "inherits": "default",
+            "cacheVariables": {
+                "BOARD": "f407",
+                "CMAKE_BUILD_TYPE": "Debug"
+            }
+        },
+        {
+            "name": "f407-release",
+            "inherits": "default",
+            "cacheVariables": {
+                "BOARD": "f407",
+                "CMAKE_BUILD_TYPE": "Release"
+            }
+        },
+        {
+            "name": "Debug",
+            "inherits": "h723-debug",
+            "binaryDir": "${sourceDir}/build/h723-debug"
+        },
+        {
+            "name": "Release",
+            "inherits": "h723-release",
+            "binaryDir": "${sourceDir}/build/h723-release"
         }
     ],
     "buildPresets": [
+        {
+            "name": "f407-debug",
+            "configurePreset": "f407-debug"
+        },
+        {
+            "name": "f407-release",
+            "configurePreset": "f407-release"
+        },
+        {
+            "name": "h723-debug",
+            "configurePreset": "h723-debug"
+        },
+        {
+            "name": "h723-release",
+            "configurePreset": "h723-release"
+        },
         {
             "name": "Debug",
             "configurePreset": "Debug"

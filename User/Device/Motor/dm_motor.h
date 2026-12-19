@@ -2,6 +2,7 @@
 #define _DM_MOTOR_H
 
 #include <stdint.h>
+#include <stdbool.h>
 #include <stddef.h>
 #include <string.h>
 #include "bsp_can.h"
@@ -26,6 +27,14 @@
 #define DM_REG_TIMEOUT               9U        //超时时间
 #define DM_REG_CTRL_MODE             10U       //控制模式
 
+/* MIT 通信量程集中在 dm_motor.c，控制层不再传编码上下限。 */
+typedef struct
+{
+    float p_max;                       //位置映射范围 ±p_max，rad
+    float v_max;                       //速度映射范围 ±v_max，rad/s
+    float t_max;                       //扭矩映射范围 ±t_max，N·m
+} DM_MIT_Config_t;
+
 /*---------------------------------------------------------------DM电机反馈数据---------------------------------------------------------------*/
 typedef struct
 {
@@ -36,6 +45,11 @@ typedef struct
     uint8_t T_Rotor;
     uint8_t ID;
     uint8_t ERR;
+    float position_rad;                //按同一 MIT 配置解码的输出轴位置
+    float speed_rad_s;                 //输出轴速度
+    float torque_nm;                   //输出轴扭矩
+    BSP_CAN_Bus_e can_bus;             //本帧实际接收总线
+    bool received;
 } DM_Motor_msg;
 
 typedef struct
@@ -50,19 +64,25 @@ extern DM_Motor dm_motor;
 
 /*---------------------------------------------------------------DM电机接口---------------------------------------------------------------*/
 void DM_Motor_Init(void);
+const DM_MIT_Config_t *DM_Motor_Get_Config(uint32_t motor_id);
+/* 复制缓存的同一帧反馈；支持任务或裸机调用，false 表示该总线尚无对应反馈。
+ * 不主动请求新反馈、不判断在线超时；同一 ID 不同时用于多条总线。 */
+bool DM_Motor_Get_Feedback(BSP_CAN_Bus_e can_bus, uint32_t motor_id, DM_Motor_msg *feedback);
 
 uint16_t float_to_uint(float x, float x_min, float x_max, uint8_t bits);
-void CAN_Motor_DM_MIT(BSP_CAN_Bus_e can_bus, uint32_t ID, float p_des, float v_des, float kp, float kd, float t_ff, float P_MIN, float P_MAX, float V_MIN, float V_MAX, float T_MIN, float T_MAX);
+/* p_des：rad；v_des：rad/s；kp/kd：MIT 增益；t_ff：N·m。返回实际 CAN 发送状态。 */
+BSP_CAN_Status_e CAN_Motor_DM_MIT(BSP_CAN_Bus_e can_bus, uint32_t ID,
+                               float p_des, float v_des, float kp, float kd, float t_ff);
 void CAN_Motor_DM_Pos_Speed(BSP_CAN_Bus_e can_bus, uint32_t ID, float p_des, float v_des);
 void CAN_Motor_DM_Pos_Speed_Current(BSP_CAN_Bus_e can_bus, uint32_t ID, float p_des, float v_des, float i_des);
 
-void CAN_Motor_DM_Write_Reg(BSP_CAN_Bus_e can_bus, uint32_t motor_id, uint8_t rid, uint32_t value);
+BSP_CAN_Status_e CAN_Motor_DM_Write_Reg(BSP_CAN_Bus_e can_bus, uint32_t motor_id, uint8_t rid, uint32_t value);
 void CAN_Motor_DM_Save_Reg(BSP_CAN_Bus_e can_bus, uint32_t motor_id);
 void CAN_Motor_DM_Write_Reg_Float(BSP_CAN_Bus_e can_bus, uint32_t motor_id, uint8_t rid, float value);
-void CAN_Motor_DM_Write_Reg_Uint32(BSP_CAN_Bus_e can_bus, uint32_t motor_id, uint8_t rid, uint32_t value);
-void CAN_Motor_DM_Feedback_Update(DM_Motor *motor_data, const uint8_t *rx_data);
+BSP_CAN_Status_e CAN_Motor_DM_Write_Reg_Uint32(BSP_CAN_Bus_e can_bus, uint32_t motor_id, uint8_t rid, uint32_t value);
+void CAN_Motor_DM_Feedback_Update(BSP_CAN_Bus_e can_bus, DM_Motor *motor_data, const uint8_t *rx_data);
 
-void DM_Set_Mode(BSP_CAN_Bus_e can_bus, uint32_t id, uint8_t mode);
+BSP_CAN_Status_e DM_Set_Mode(BSP_CAN_Bus_e can_bus, uint32_t id, uint8_t mode);
 void DM_Set_AccDec(BSP_CAN_Bus_e can_bus, uint32_t id, float acc, float dec);
 void DM_Set_MaxSpeed(BSP_CAN_Bus_e can_bus, uint32_t id, float max_speed);
 void DM_Set_Timeout(BSP_CAN_Bus_e can_bus, uint32_t id, uint32_t timeout);
@@ -70,9 +90,9 @@ void DM_Set_CurrentLimit(BSP_CAN_Bus_e can_bus, uint32_t id, float oc_value);
 void DM_Set_TempLimit(BSP_CAN_Bus_e can_bus, uint32_t id, float temp_limit);
 void DM_Save_Params(BSP_CAN_Bus_e can_bus, uint32_t id);
 
-void CAN_Motor_DM_Commom_Cmd(BSP_CAN_Bus_e can_bus, uint32_t ID, const uint8_t *cmd);
-void DM_Start(BSP_CAN_Bus_e can_bus, uint8_t mode, uint32_t ID);
-void DM_Stop(BSP_CAN_Bus_e can_bus, uint8_t mode, uint32_t ID);
+BSP_CAN_Status_e CAN_Motor_DM_Commom_Cmd(BSP_CAN_Bus_e can_bus, uint32_t ID, const uint8_t *cmd);
+BSP_CAN_Status_e DM_Start(BSP_CAN_Bus_e can_bus, uint8_t mode, uint32_t ID);
+BSP_CAN_Status_e DM_Stop(BSP_CAN_Bus_e can_bus, uint8_t mode, uint32_t ID);
 void DM_Save_Zone(BSP_CAN_Bus_e can_bus, uint8_t mode, uint32_t ID);
 void DM_Clear_Error(BSP_CAN_Bus_e can_bus, uint8_t mode, uint32_t ID);
 

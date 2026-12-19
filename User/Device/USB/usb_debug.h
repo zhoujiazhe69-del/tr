@@ -3,12 +3,9 @@
 
 #include <stdbool.h>
 #include <stdint.h>
-#include "usb_device.h"
-#include "usbd_cdc_if.h"
 
 #include <stddef.h>
 
-extern USBD_HandleTypeDef hUsbDeviceHS;
 
 #define USB_DEBUG_TX_QUEUE_SIZE  1024U
 #define USB_DEBUG_TX_PACKET_SIZE 512U

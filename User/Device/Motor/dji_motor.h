@@ -20,7 +20,8 @@ typedef enum
 typedef enum
 {
     SPEED_CONTROL = 0U,
-    ANGLE_CONTROL
+    ANGLE_CONTROL,
+    ZERO_OUTPUT                        //发送零输出，仍建立反馈映射
 } DJI_Control_Mode_e;
 
 /*---------------------------------------------------------------DJI电机统一结构体---------------------------------------------------------------*/
@@ -37,6 +38,7 @@ typedef struct
     uint8_t temperature;                //电机温度
     uint8_t error_code;                 //M2006错误码
     uint8_t first_receive;              //首次接收标志
+    uint32_t feedback_count;             //已解析的反馈帧数，用于判断反馈是否更新
 
     int16_t target_speed;               //目标转速
     int32_t target_ecd;                 //目标累计角度

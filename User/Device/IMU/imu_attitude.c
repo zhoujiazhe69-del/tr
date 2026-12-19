@@ -5,7 +5,7 @@
 #include <string.h>
 
 #include "bmi088.h"
-#include "main.h"
+#include "bsp_time.h"
 
 #define IMU_GRAVITY_MPS2                    9.80665f
 #define IMU_RAD_TO_DEG                      57.295779513082320876f
@@ -249,9 +249,7 @@ static uint32_t IMU_Attitude_CalibrationAcceptedSamples;
 
 static void IMU_Attitude_DWTInit(void)
 {
-    CoreDebug->DEMCR |= CoreDebug_DEMCR_TRCENA_Msk;
-    DWT->CYCCNT = 0U;
-    DWT->CTRL |= DWT_CTRL_CYCCNTENA_Msk;
+    BSP_TimeInit();
 }
 
 static bool IMU_Attitude_CalibrationSampleIsStationary(const float gyro[3], const float accel[3])
@@ -338,7 +336,7 @@ uint8_t IMU_Attitude_Init(void)
         return sensor_error;
     }
 
-    IMU_Attitude_LastCycle = DWT->CYCCNT;
+    IMU_Attitude_LastCycle = BSP_GetCycleCount();
     IMU_Attitude_Initialized = true;
     return IMU_ATTITUDE_OK;
 }
@@ -359,16 +357,16 @@ uint8_t IMU_Attitude_Update(void)
         return IMU_ATTITUDE_NOT_INITIALIZED;
     }
 
-    current_cycle = DWT->CYCCNT;
+    current_cycle = BSP_GetCycleCount();
     elapsed_cycles = current_cycle - IMU_Attitude_LastCycle;
-    update_period_cycles = SystemCoreClock / IMU_UPDATE_FREQUENCY_HZ;
+    update_period_cycles = BSP_GetCpuFrequencyHz() / IMU_UPDATE_FREQUENCY_HZ;
     if (elapsed_cycles < update_period_cycles)
     {
         return IMU_ATTITUDE_NOT_READY;
     }
 
     IMU_Attitude_LastCycle = current_cycle;
-    dt = (float)elapsed_cycles / (float)SystemCoreClock;
+    dt = (float)elapsed_cycles / (float)BSP_GetCpuFrequencyHz();
 
     sensor_error = BMI088_Read(gyro, accel, &temperature_c);
     if (sensor_error != BMI088_OK)

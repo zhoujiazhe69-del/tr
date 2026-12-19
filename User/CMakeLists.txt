@@ -3,11 +3,6 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE
 
     Application/freertos_start.c
 
-    BSP/bsp_can.c
-
-    Config/board_config.c
-
-    Control/Arm/Arm_control.c
     Control/Chassis/chassis_control.c
 
     Device/IMU/bmi088.c
@@ -20,11 +15,15 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE
     Device/USB/usb_debug.c
 
     Lib/qmath.c
+
+    test/Arm_control.c
+    test/lift.c
+    test/test.c
+    test/remote.c
 )
 
 target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE
-    ${CMAKE_CURRENT_SOURCE_DIR}/Config
-    ${CMAKE_CURRENT_SOURCE_DIR}/Control/Arm
+    ${CMAKE_CURRENT_SOURCE_DIR}/test
     ${CMAKE_CURRENT_SOURCE_DIR}/Control/Chassis
     ${CMAKE_CURRENT_SOURCE_DIR}/Device/IMU
     ${CMAKE_CURRENT_SOURCE_DIR}/Device/Motor
@@ -33,7 +32,6 @@ target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/Application
     ${CMAKE_CURRENT_SOURCE_DIR}/Alogorithm
     ${CMAKE_CURRENT_SOURCE_DIR}/Lib
-    ${CMAKE_CURRENT_SOURCE_DIR}/BSP 
 )
 
 target_link_libraries(${CMAKE_PROJECT_NAME}

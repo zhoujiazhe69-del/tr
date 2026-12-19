@@ -190,18 +190,6 @@ static void DebugTask(void *pvParameters)
     }
 }
 
-void xPortSysTickHandler(void);
-
-void SysTick_Handler(void)
-{
-    HAL_IncTick();
-
-    if (xTaskGetSchedulerState() != taskSCHEDULER_NOT_STARTED)
-    {
-        xPortSysTickHandler();
-    }
-}
-
 /* Stop in a debugger-friendly state when a task overflows its stack. */
 void vApplicationStackOverflowHook(TaskHandle_t task, char *task_name)
 {
