@@ -31,49 +31,49 @@ int main(void)
     float wheel[4];
 
     // 正前
-    Mecanum_Solve(1000.0f, 0.0f, 0.0f, 543.9f, 419.99f, wheel);
+    Mecanum_Solve(1000.0f, 0.0f, 0.0f, 419.99f, 543.9f, wheel);
     {
         const float want[4] = {1000.0f, 1000.0f, 1000.0f, 1000.0f};
         Check("forward", wheel, want);
     }
 
     // 正后
-    Mecanum_Solve(-800.0f, 0.0f, 0.0f, 543.9f, 419.99f, wheel);
+    Mecanum_Solve(-800.0f, 0.0f, 0.0f, 419.99f, 543.9f, wheel);
     {
         const float want[4] = {-800.0f, -800.0f, -800.0f, -800.0f};
         Check("backward", wheel, want);
     }
 
     // 左移：左侧两轮反转，右侧两轮正转
-    Mecanum_Solve(0.0f, 1000.0f, 0.0f, 543.9f, 419.99f, wheel);
+    Mecanum_Solve(0.0f, 1000.0f, 0.0f, 419.99f, 543.9f, wheel);
     {
         const float want[4] = {-1000.0f, 1000.0f, 1000.0f, -1000.0f};
         Check("strafe_left", wheel, want);
     }
 
     // 右移
-    Mecanum_Solve(0.0f, -1000.0f, 0.0f, 543.9f, 419.99f, wheel);
+    Mecanum_Solve(0.0f, -1000.0f, 0.0f, 419.99f, 543.9f, wheel);
     {
         const float want[4] = {1000.0f, -1000.0f, -1000.0f, 1000.0f};
         Check("strafe_right", wheel, want);
     }
 
     // 逆时针自转：左侧两轮反转，右侧两轮正转，速度 = wz * k
-    Mecanum_Solve(0.0f, 0.0f, 1.0f, 543.9f, 419.99f, wheel);
+    Mecanum_Solve(0.0f, 0.0f, 1.0f, 419.99f, 543.9f, wheel);
     {
         const float want[4] = {-481.945f, 481.945f, -481.945f, 481.945f};
         Check("rotate_ccw", wheel, want);
     }
 
     // 斜向 45 度：只有右前、左后两轮出力
-    Mecanum_Solve(500.0f, 500.0f, 0.0f, 543.9f, 419.99f, wheel);
+    Mecanum_Solve(500.0f, 500.0f, 0.0f, 419.99f, 543.9f, wheel);
     {
         const float want[4] = {0.0f, 1000.0f, 1000.0f, 0.0f};
         Check("diagonal", wheel, want);
     }
 
     // 前进 + 左移 + 自转叠加
-    Mecanum_Solve(1200.0f, 600.0f, 0.5f, 543.9f, 419.99f, wheel);
+    Mecanum_Solve(1200.0f, 600.0f, 0.5f, 419.99f, 543.9f, wheel);
     {
         const float want[4] = {359.0275f, 2040.9725f, 1559.0275f, 840.9725f};
         Check("combined", wheel, want);
