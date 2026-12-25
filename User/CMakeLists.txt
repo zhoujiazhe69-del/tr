@@ -16,11 +16,22 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE
 
     Lib/qmath.c
 
+    test/arm_dm.c
     test/Arm_control.c
     test/lift.c
     test/test.c
     test/remote.c
 )
+
+option(HC04_TUNING "Run the HC04 motor tuning program on F407" OFF)
+if(BOARD STREQUAL "f407")
+    target_sources(${CMAKE_PROJECT_NAME} PRIVATE test/hc04.c)
+    if(HC04_TUNING)
+        target_compile_definitions(${CMAKE_PROJECT_NAME} PRIVATE HC04_TUNING=1)
+    endif()
+elseif(HC04_TUNING)
+    message(FATAL_ERROR "HC04_TUNING requires BOARD=f407")
+endif()
 
 target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/test

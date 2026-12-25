@@ -8,6 +8,9 @@
 BSP_Status bsp_sky_suction_grip(void);
 BSP_Status bsp_sky_suction_release(void);
 
+BSP_Status bsp_ball_suction_grip(void);
+BSP_Status bsp_ball_suction_release(void);
+
 BSP_Status bsp_ground_suction_grip(void);
 BSP_Status bsp_ground_suction_release(void);
 

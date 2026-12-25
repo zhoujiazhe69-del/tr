@@ -5,7 +5,7 @@
 #include <string.h>
 
 #define BSP_UART_RX_BUF_SIZE 64U
-static uint8_t rx_buff[BSP_UART_RX_BUF_SIZE];
+static uint8_t rx_buff[BSP_UART_RX_BUF_SIZE] __attribute__((section(".uart7_rx"), aligned(32)));
 static uint8_t rx_parse_buff[BSP_UART_RX_BUF_SIZE];
 static uint16_t rx_dma_position;
 static uint8_t uart_rx_started;

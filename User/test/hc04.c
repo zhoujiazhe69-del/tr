@@ -1,20 +1,15 @@
-/* F407 工装调参。CubeMX 初始化 CAN1/CAN2/USART3 后调用 hc04_init()，
- * 每 2 ms 调用 hc04_run()。调参期间由本模块独占被测电机的控制。
- * USART3 PB10=TX、PB11=RX，默认 9600 8N1，须与 BLE 串口模块一致。
- * 按键 1/2/3 选 M2006 速度/达妙速度/达妙位置。7 切换夹取与张开确认零点，
- * 5 使能达妙，8 切换转出和返回，9 触发天空翻转。
- * 按键 4 留空。按键配置为非自锁并发送按下和松开，松开用于复位；只发按下时
- * 同一按键超过 HC04_KEY_REARM_MS 后可再次触发，期间重复按下按边沿去重。
- * 小程序可连续发送 [k,2,d][k,2,u]，也可将两个报文分别发送。
- * 按下发送设为文本时，也支持单独发送 ASCII 数字 1~9。
- * PID 滑块设 0~100。DJI 的三项为 Kp/Ki/Kd。
- * 达妙滑块 1/2 写 Kp/Ki，速度环的滑块 3 直接输入输出轴限速（rad/s）。
- * 小程序绘图随选参切换，用 [p] 发送目标和反馈，用 [p-c] 清除上一组曲线。
- * HC04_TX_JUSTFLOAT=1 时，串口改发达妙 JustFloat 曲线，接收指令格式相同。
- * 调参只改 RAM。绑定接口在 hc04_init() 前调用，ID 0 表示跳过。
+/* F407 HC04 调参，USART3 默认 9600 8N1，每 2 ms 调用 hc04_run()。
+ * 1 选天空 DM 调参，2 看大地曲线，5/6 分别使能或失能天空/大地 DM。
+ * 滑块 1/2/3 调天空 MIT Kp/Kd 和旋转速度，大地固定增益且无前馈。
+ * 7/8 分别切换大地开合/天空旋转，9 请求 M3508 抬升第 3 档。
+ * M3508 接 CAN1，两台 DM 共用 CAN2，调参期间本模块独占被测电机。
+ * 按键支持 [k,1,d][k,1,u] 或单个 ASCII 数字。参数只改 RAM。
+ * HC04_TX_JUSTFLOAT=1 时改发 JustFloat，接收指令格式相同。
  */
 
 #if defined(STM32F407xx)
+
+#include "hc04.h"
 
 #include <ctype.h>
 #include <math.h>
@@ -28,6 +23,7 @@
 #include "bsp_uart.h"
 #include "dji_motor.h"
 #include "dm_motor.h"
+#include "lift.h"
 #include "usart.h"
 
 #ifndef HC04_BAUD
@@ -40,121 +36,82 @@
 
 #define HC04_PERIOD_MS            2U
 #define HC04_FEEDBACK_MS          100U
-#define HC04_IDLE_SEND_MS         20U
+#define HC04_MODE_DELAY_MS        5U         // 等待电机应用新的控制模式
 #define HC04_DISPLAY_MS           350U
 #define HC04_PLOT_MS              60U        // 9600 波特率下与显示数据共用 USART3
 #define HC04_JUSTFLOAT_MS         50U        // 6 路，每帧 28 字节
 #define HC04_KEY_REARM_MS         100U       // 只发按下时，同一按键再次触发的最小间隔
 #define HC04_TEXT_KEY_IDLE_MS     20U        // 无换行的纯文本按键以串口空闲分隔
 #define HC04_RX_SIZE              256U
-#define HC04_DM_PMAX_RAD          12.50f      // 达妙反馈的默认位置量程
-#define HC04_DM_SPEED_MIN_RAD_S   0.05f       // 滑块 3 的正限速范围
-#define HC04_DM_SPEED_MAX_RAD_S   20.0f
-#define HC04_DM_REG_SPEED_KP      0x19U
-#define HC04_DM_REG_POSITION_KP   0x1BU
-#define HC04_DM_REG_POSITION      0x50U
-
-#ifndef HC04_DM_VMAX_RAD_S
-#define HC04_DM_VMAX_RAD_S         30.0f      // 当前 DM-J4310-2EC V1.1 的默认 VMAX
-#endif
-#ifndef HC04_DM_TMAX_NM
-#define HC04_DM_TMAX_NM            28.0f      // VOFA+ 试车时读取的 TMAX
-#endif
-#ifndef HC04_DM_OUTPUT_NM_PER_A
-#define HC04_DM_OUTPUT_NM_PER_A     3.6f      // DM-J4340P-2EC 额定点 9 N*m / 2.5 A，仅供估算
-#endif
+#define HC04_KD_MIN               0.05f      // 位置控制保留正阻尼
+#define HC04_KD_MAX               5.0f       // MIT Kd 编码上限
+#define HC04_SKY_KP_MAX           40.0f
+#define HC04_SKY_SPEED_MIN_RAD_S  1.0f
+#define HC04_SKY_SPEED_MAX_RAD_S  5.0f
 
 typedef enum
 {
     HC04_DM_OFF,
-    HC04_DM_WAIT_PROTECTION,
-    HC04_DM_READ_POSITION,
-    HC04_DM_WAIT_ENABLE,
-    HC04_DM_ENABLED,
+    HC04_DM_PREPARE,
+    HC04_DM_WAIT_POSITION,
+    HC04_DM_RUNNING,
     HC04_DM_STOPPING
 } Hc04_DmState_e;
 
 typedef enum
 {
-    HC04_2006_SPEED,
-    HC04_DM_SPEED,
-    HC04_DM_POSITION,
-    HC04_3508_POSITION,
+    HC04_SKY_DM,
+    HC04_GROUND_DM,
     HC04_PROFILE_COUNT
 } Hc04_Profile_e;
-
-typedef enum
-{
-    HC04_CLAW_IDLE,
-    HC04_CLAW_GRIP,
-    HC04_CLAW_CONFIRM_ZERO
-} Hc04_Claw_e;
 
 typedef struct
 {
     const char *name;
-    const char *unit;
+    BSP_CAN_Bus_e bus;
+    uint32_t id;
+    uint32_t model_id;
     float kp;
-    float ki;
     float kd;
     float kp_max;
-    float ki_max;
-    float kd_max;
-} Hc04_Tune_t;
+    Hc04_DmState_e state;
+    bool mode_sent;
+    bool feedback_id_requested;
+    volatile uint16_t feedback_id;
+    bool moving;
+    bool forward;
+    uint32_t state_ms;
+    uint32_t command_ms;
+    float reference_rad;
+    float hold_rad;
+} Hc04_Dm_t;
 
 typedef struct
 {
     DJI_Motor_t *motor;
     uint32_t frames;
     uint32_t rx_ms;
-    int32_t ecd;
-    int16_t rpm;
-    int16_t current;
 } Hc04_Dji_t;
 
-static Hc04_Tune_t tunes[] = {
-    {"M2006 SPEED", "rpm", 5.0f, 0.5f, 0.0f, 20.0f, 2.0f, 2.0f},
-    {"DM SPEED",    "rad/s", 0.0f, 0.0f, 0.0f,  2.0f, 0.1f, 0.0f},
-    {"DM POSITION", "rad", 0.0f, 0.0f, 0.0f,  4.0f, 0.1f, 0.0f},
-    {"M3508 POS",   "deg", 0.2f, 0.0f, 0.0f,  1.0f, 0.1f, 0.5f}
+static Hc04_Dm_t dm_profiles[] = {
+    [HC04_SKY_DM] = {
+        .name = "SKY DM", .bus = SKY_ARM_DM_CAN, .id = SKY_ARM_DM_ID, .model_id = DM4310_ID,
+        .feedback_id = DMReturn_ID,
+        .kp = SKY_ARM_DM_MIT_KP, .kd = SKY_ARM_DM_MIT_KD, .kp_max = HC04_SKY_KP_MAX,
+    },
+    [HC04_GROUND_DM] = {
+        .name = "GROUND DM", .bus = GROUND_CAN, .id = GROUND_ID, .model_id = DM4340p1_ID,
+        .feedback_id = DMReturn_ID,
+        .kp = GROUND_KP, .kd = GROUND_MIT_KD,
+    },
 };
-static Hc04_Dji_t m2006 = {.motor = &motor_2006.ID2};
+
 static Hc04_Dji_t m3508;
-static uint8_t flip_id = 1U;
-static bool flip_active;
-static Hc04_Claw_e claw_action;
-static uint8_t claw_gains_set;
-static BSP_CAN_Bus_e dm_bus = BSP_CAN_BUS_2;
-static uint32_t dm_id = 2U;
-static Hc04_DmState_e dm_state;
-static bool dm_configured;
-static bool dm_turn_active;
-static bool dm_forward;
-static bool dm_speed_out_of_range;
-
-typedef struct
-{
-    uint32_t tick;
-    uint16_t position;
-    uint16_t speed;
-    uint16_t torque;
-    uint8_t state;
-    bool received;
-} Hc04_DmFeedback_t;
-
-static volatile Hc04_DmFeedback_t dm_rx;
-static volatile bool dm_protection_ready;
-static volatile bool dm_position_ready;
-static volatile float dm_position;
-static uint32_t dm_enable_ms;
-static uint32_t dm_send_ms;
-static float dm_hold_rad;
-static uint8_t dm_gains_set[2];
-static uint8_t dm_gains_pending[2];
+static uint8_t lift_id = LIFT2_ID;              // 与遥控共用二级抬升电调 ID
+static bool lift_requested;
 
 static bool initialized;
-static Hc04_Profile_e selected = HC04_2006_SPEED;
-static Hc04_Profile_e dm_selected = HC04_DM_POSITION;
+static Hc04_Profile_e selected = HC04_SKY_DM;
 static uint16_t pressed;
 static uint32_t key_down_ms[10];
 static uint8_t last_key;
@@ -182,20 +139,20 @@ static char tx[224];
 static volatile uint16_t tx_size;
 static volatile uint16_t tx_sent;
 
-/* 仅在 hc04_init 前绑定。达妙使用 CAN ID 的低 4 位识别反馈。 */
 BSP_Status hc04_set_dm(BSP_CAN_Bus_e bus, uint32_t id)
 {
     if (initialized)
     {
         return BSP_BUSY;
     }
-    if (((bus != BSP_CAN_BUS_1) && (bus != BSP_CAN_BUS_2)) ||
-        (id > 0x0FU))
+    /* 公共驱动以设备 ID 存反馈，同一 ID 不能同时用于两个调参对象。 */
+    if ((bus != MOTOR_DM_CAN) ||
+        ((id != 0U) && ((id == SKY_ARM_DM_ID) || (DM_Motor_Get_Config(id) == NULL))))
     {
         return BSP_INVALID_ARGUMENT;
     }
-    dm_bus = bus;
-    dm_id = id;
+    dm_profiles[HC04_GROUND_DM].bus = bus;
+    dm_profiles[HC04_GROUND_DM].id = id;
     return BSP_OK;
 }
 
@@ -205,74 +162,60 @@ BSP_Status hc04_set_m3508(BSP_CAN_Bus_e bus, uint8_t id)
     {
         return BSP_BUSY;
     }
-    if ((bus != SKY_ARM_M3508_CAN) || (id > 8U) || (id == SKY_ID))
+    if ((bus != LIFT_CAN) || (id > 8U))
     {
         return BSP_INVALID_ARGUMENT;
     }
-    flip_id = id;
+    lift_id = id;
     return BSP_OK;
 }
 
 static void hc04_dm_feedback(BSP_CAN_Bus_e bus, const BSP_CAN_Frame_t *frame)
 {
+    if (frame->length != 8U)
+    {
+        return;
+    }
+
     const uint8_t *data = frame->data;
-    if ((bus != dm_bus) || (frame->id != DMReturn_ID) || (frame->length != 8U) ||
-        ((data[0] & 0x0FU) != dm_id))
+    for (unsigned int i = 0U; i < HC04_PROFILE_COUNT; i++)
     {
+        Hc04_Dm_t *dm = &dm_profiles[i];
+        if ((dm->id == 0U) || (bus != dm->bus) || ((data[0] & 0x0FU) != dm->id))
+        {
+            continue;
+        }
+
+        /* 寄存器应答与反馈共用 MST_ID，跳过应答中的位置和力矩字段。 */
+        if ((data[0] == dm->id) && (data[1] == 0U) &&
+            ((data[2] == 0x33U) || (data[2] == 0x55U)))
+        {
+            if ((data[2] == 0x55U) && (data[3] == DM_REG_CTRL_MODE) &&
+                (data[4] == DM_Mode_MIT) && (data[5] == 0U) && (data[6] == 0U) && (data[7] == 0U))
+            {
+                dm->feedback_id = (uint16_t)frame->id;
+            }
+            else if ((data[2] == 0x33U) && (data[3] == DM_REG_MST_ID))
+            {
+                const uint32_t id = (uint32_t)data[4] | ((uint32_t)data[5] << 8) |
+                                    ((uint32_t)data[6] << 16) | ((uint32_t)data[7] << 24);
+                if (id == frame->id)
+                {
+                    dm->feedback_id = (uint16_t)id;
+                }
+            }
+        }
+        else if (frame->id == dm->feedback_id)
+        {
+            CAN_Motor_DM_Feedback_Update(bus, &dm_motor, data);
+        }
         return;
     }
-    /* 寄存器应答与周期反馈共用 MST_ID。 */
-    if ((data[0] == dm_id) && (data[1] == 0U) &&
-        ((data[2] == 0x33U) || (data[2] == 0x55U)))
-    {
-        if ((data[2] == 0x33U) && (data[3] == HC04_DM_REG_POSITION))
-        {
-            float position;
-            memcpy(&position, &data[4], sizeof(position));
-            dm_position = position;
-            dm_position_ready = true;
-        }
-        else if ((data[2] == 0x55U) && (data[3] == DM_REG_OC_VALUE))
-        {
-            const float expected = SKY_ARM_DM_OC_RATIO;
-            dm_protection_ready = (memcmp(&data[4], &expected, sizeof(expected)) == 0);
-        }
-        return;
-    }
-    dm_rx.tick = BSP_GetTickMs();
-    dm_rx.position = (uint16_t)((uint16_t)data[1] << 8) | data[2];
-    dm_rx.speed = (uint16_t)((uint16_t)data[3] << 4) | (data[4] >> 4);
-    dm_rx.torque = (uint16_t)((uint16_t)(data[4] & 0x0FU) << 8) | data[5];
-    dm_rx.state = data[0] >> 4;
-    dm_rx.received = true;
 }
 
-static bool hc04_read_dm(Hc04_DmFeedback_t *feedback)
+static bool hc04_read_dm(const Hc04_Dm_t *dm, DM_Motor_msg *feedback)
 {
-    uint32_t mask = __get_PRIMASK();
-    __disable_irq();
-    *feedback = dm_rx;
-    __set_PRIMASK(mask);
-    return feedback->received && (BSP_GetTickMs() - feedback->tick < HC04_FEEDBACK_MS);
-}
-
-static float hc04_dm_position_rad(const Hc04_DmFeedback_t *feedback)
-{
-    return (float)feedback->position * (2.0f * HC04_DM_PMAX_RAD / 65535.0f) - HC04_DM_PMAX_RAD;
-}
-
-static float hc04_dm_speed_rad_s(const Hc04_DmFeedback_t *feedback)
-{
-    return (float)feedback->speed * (2.0f * HC04_DM_VMAX_RAD_S / 4095.0f) - HC04_DM_VMAX_RAD_S;
-}
-
-static float hc04_dm_speed_ref_rad_s(float position_error)
-{
-    if (dm_turn_active && (fabsf(position_error) > SKY_ARM_DM_DEADBAND_RAD))
-    {
-        return copysignf(sky_dm_get_speed_limit(), position_error);
-    }
-    return 0.0f;
+    return DM_Motor_Get_Feedback(dm->bus, dm->id, feedback);
 }
 
 static bool hc04_dji_has_feedback(const Hc04_Dji_t *dji, uint32_t now)
@@ -292,16 +235,6 @@ static bool hc04_start_tx(int size)
     __DMB();
     USART3->CR1 |= USART_CR1_TXEIE;
     return true;
-}
-
-/* 现有位置速度发送接口不返回状态，使能前需要确认保持帧已入队。 */
-static BSP_CAN_Status_e hc04_dm_send_position(float position_rad)
-{
-    BSP_CAN_Frame_t frame = {.id = 0x100U + dm_id, .length = 8U};
-    const float speed_limit = SKY_ARM_DM_MAX_RAD_S;
-    memcpy(&frame.data[0], &position_rad, sizeof(position_rad));
-    memcpy(&frame.data[4], &speed_limit, sizeof(speed_limit));
-    return BSP_CAN_Send(dm_bus, &frame);
 }
 
 static void hc04_uart_rx(const uint8_t *data, uint16_t length)
@@ -365,12 +298,16 @@ BSP_Status hc04_init(void)
     {
         return BSP_BUSY;
     }
-    DJI_Motor_Init();
-    if ((dm_id != 0U) && (BSP_CAN_RegisterRxCallback(dm_bus, hc04_dm_feedback) != BSP_CAN_OK))
+
+    /* 调参专用回调还需识别达妙寄存器应答。 */
+    if ((DJI_Motor_InitBus(MOTOR_DJI_CAN) != BSP_CAN_OK) ||
+        (BSP_CAN_RegisterRxCallback(MOTOR_DM_CAN, hc04_dm_feedback) != BSP_CAN_OK))
     {
         return BSP_ERROR;
     }
-    if ((BSP_CAN_Start(BSP_CAN_BUS_1) != BSP_CAN_OK) || (BSP_CAN_Start(BSP_CAN_BUS_2) != BSP_CAN_OK))
+
+    if ((BSP_CAN_Start(MOTOR_DJI_CAN) != BSP_CAN_OK) ||
+        (BSP_CAN_Start(MOTOR_DM_CAN) != BSP_CAN_OK))
     {
         return BSP_ERROR;
     }
@@ -389,22 +326,11 @@ BSP_Status hc04_init(void)
         return uart_status;
     }
 
-    sky_grip_init();
-    if (sky_flip_init(flip_id, 1))
-    {
-        DJI_Motor_t *const motors[] = {
-            &motor_3508.ID1, &motor_3508.ID2, &motor_3508.ID3, &motor_3508.ID4,
-            &motor_3508.ID5, &motor_3508.ID6, &motor_3508.ID7, &motor_3508.ID8
-        };
-        m3508.motor = motors[flip_id - 1U];
-    }
-    sky_dm_bind_enabled(dm_bus, 0U);
-    if (dm_id != 0U)
-    {
-        dm_configured = (DM_Set_Mode(dm_bus, dm_id, DM_Mode_Pos_Speed) == BSP_CAN_OK);
-        BSP_DelayMs(5U);
-        dm_state = HC04_DM_STOPPING;
-    }
+    m3508.motor = second_lift_init_motor(lift_id);
+    second_lift_stop();
+    const Hc04_Dm_t *sky = &dm_profiles[HC04_SKY_DM];
+    sky_dm_set_mit_gains(sky->kp, sky->kd);
+    sky_dm_set_speed_limit(SKY_ARM_DM_MAX_RAD_S);
     initialized = true;
     return BSP_OK;
 }
@@ -418,9 +344,6 @@ static void hc04_read_dji(Hc04_Dji_t *dji, uint32_t now)
     uint32_t mask = __get_PRIMASK();
     __disable_irq();
     uint32_t frames = dji->motor->feedback_count;
-    dji->ecd = dji->motor->total_ecd;
-    dji->rpm = dji->motor->speed;
-    dji->current = dji->motor->current;
     __set_PRIMASK(mask);
     if (frames != dji->frames)
     {
@@ -429,86 +352,73 @@ static void hc04_read_dji(Hc04_Dji_t *dji, uint32_t now)
     }
 }
 
-static void hc04_apply_dji_gains(PID_t *pid, Hc04_Profile_e profile, uint8_t set)
+static void hc04_stop_dm(Hc04_Dm_t *dm, const char *reason)
 {
-    const Hc04_Tune_t *tune = &tunes[profile];
-    if ((set & 1U) != 0U)
-    {
-        pid->kp = tune->kp;
-    }
-    if ((set & 2U) != 0U)
-    {
-        pid->ki = tune->ki;
-    }
-    if ((set & 4U) != 0U)
-    {
-        pid->kd = tune->kd;
-    }
+    dm->moving = false;
+    dm->forward = false;
+    dm->state = HC04_DM_STOPPING;
+    status = reason;
 }
 
-static void hc04_run_claw(void)
+static void hc04_toggle_enable(Hc04_Dm_t *dm, bool sky)
 {
-    /* 只覆盖已调过的速度环增益。限流和夹取判断由天空夹爪处理。 */
-    if ((sky_grip_state == SKY_GRIP_OPENING) || (sky_grip_state == SKY_GRIP_HOMING) ||
-        (sky_grip_state == SKY_GRIP_HOLDING))
+    if (dm->id == 0U)
     {
-        hc04_apply_dji_gains(m2006.motor->speed_pid, HC04_2006_SPEED, claw_gains_set);
+        status = "DM NOT CONFIGURED";
+        return;
     }
-
-    if (claw_action == HC04_CLAW_GRIP)
-    {
-        (void)sky_home();
-    }
-    else if (claw_action == HC04_CLAW_CONFIRM_ZERO)
-    {
-        (void)sky_grip_confirm_zero();
-    }
-}
-
-static void hc04_enable_dm(uint32_t now)
-{
-    if (dm_state == HC04_DM_ENABLED)
+    if (dm->state == HC04_DM_STOPPING)
     {
         return;
     }
-    if (!dm_configured || (dm_state != HC04_DM_OFF))
+    if (dm->state != HC04_DM_OFF)
     {
-        status = "DM NOT READY";
+        hc04_stop_dm(dm, "DM STOP");
         return;
     }
 
-    dm_protection_ready = false;
-    if (sky_dm_write_overcurrent(dm_bus, dm_id) != BSP_CAN_OK)
+    if (sky)
     {
-        status = "DM OC SEND ERROR";
+        sky_dm_bind_enabled(dm->bus, dm->id);
+    }
+    else if (DM_Motor_Set_Config(dm->bus, dm->id, DM_Motor_Get_Config(dm->model_id)) != BSP_CAN_OK)
+    {
+        status = "DM CONFIG ERROR";
         return;
     }
-    dm_enable_ms = now;
-    dm_state = HC04_DM_WAIT_PROTECTION;
-    status = "DM WAIT OC CONFIRM";
+
+    dm->mode_sent = false;
+    dm->feedback_id_requested = false;
+    dm->moving = false;
+    dm->forward = false;
+    dm->state = HC04_DM_PREPARE;
+    status = "DM ENABLING";
 }
 
-static BSP_CAN_Status_e hc04_request_dm_position(void)
+static void hc04_start_motion(Hc04_Dm_t *dm, bool motor_disabled)
 {
-    /* 使用位置寄存器的完整精度设置初次保持目标。 */
-    const BSP_CAN_Frame_t request = {
-        .id = 0x7FFU, .length = 8U, .data = {(uint8_t)dm_id, 0U, 0x33U, HC04_DM_REG_POSITION}
-    };
-    dm_position_ready = false;
-    return BSP_CAN_Send(dm_bus, &request);
+    if (motor_disabled)
+    {
+        (void)DM_Start(dm->bus, DM_Mode_MIT, dm->id);
+    }
+    status = dm->forward ? "MOVE OUT" : "MOVE BACK";
 }
 
-static void hc04_toggle_dm(void)
+static void hc04_toggle_motion(Hc04_Dm_t *dm)
 {
-    selected = dm_selected;
-    if (dm_state != HC04_DM_ENABLED)
+    if ((dm->state == HC04_DM_OFF) || (dm->state == HC04_DM_STOPPING))
     {
-        status = "DM PRESS KEY 5";
+        status = "ENABLE DM FIRST";
         return;
     }
-    dm_forward = !dm_forward;
-    dm_turn_active = true;
-    status = dm_forward ? "DM TURN" : "DM TURN BACK";
+    dm->forward = !dm->forward;
+    dm->moving = true;
+    if (dm->state == HC04_DM_RUNNING)
+    {
+        DM_Motor_msg feedback;
+        const bool motor_disabled = hc04_read_dm(dm, &feedback) && (feedback.ERR == 0U);
+        hc04_start_motion(dm, motor_disabled);
+    }
 }
 
 static void hc04_key(uint8_t key, const char *event, uint32_t now)
@@ -531,86 +441,65 @@ static void hc04_key(uint8_t key, const char *event, uint32_t now)
     key_down_ms[key] = now;
     last_key = key;
     display_ms = now - HC04_DISPLAY_MS;
-    if (key == 7U)
+    switch (key)
     {
-        selected = HC04_2006_SPEED;
-        if (claw_action == HC04_CLAW_GRIP)
-        {
-            sky_grip_init();
-            claw_action = HC04_CLAW_CONFIRM_ZERO;
-            status = "CLAW ZERO";
-        }
-        else
-        {
-            claw_action = HC04_CLAW_GRIP;
-            status = "CLAW GRIP";
-        }
-    }
-    else if (key == 8U)
-    {
-        hc04_toggle_dm();
-    }
-    else if (key == 9U)
-    {
-        selected = HC04_3508_POSITION;
-        flip_active = (m3508.motor != NULL);
-        status = flip_active ? "M3508 FLIP" : "M3508 NOT CONFIGURED";
-    }
-    else if (key == 5U)
-    {
-        hc04_enable_dm(now);
-    }
-    else if ((key >= 1U) && (key <= 3U))
-    {
-        selected = (Hc04_Profile_e)(key - 1U);
-        if (key != 1U)
-        {
-            dm_selected = selected;
-        }
+        case 1U:
+            selected = HC04_SKY_DM;
+            break;
+        case 2U:
+            selected = HC04_GROUND_DM;
+            break;
+        case 5U:
+            hc04_toggle_enable(&dm_profiles[HC04_SKY_DM], true);
+            break;
+        case 6U:
+            hc04_toggle_enable(&dm_profiles[HC04_GROUND_DM], false);
+            break;
+        case 7U:
+            hc04_toggle_motion(&dm_profiles[HC04_GROUND_DM]);
+            break;
+        case 8U:
+            hc04_toggle_motion(&dm_profiles[HC04_SKY_DM]);
+            break;
+        case 9U:
+            if (m3508.motor == NULL)
+            {
+                status = "M3508 NOT CONFIGURED";
+                break;
+            }
+            lift_requested = true;
+            status = "LIFT LEVEL 3";
+            break;
+        default:
+            break;
     }
 }
 
 static void hc04_slider(uint8_t slider, float value)
 {
-    bool is_dm = (selected == HC04_DM_SPEED) || (selected == HC04_DM_POSITION);
-    if (is_dm && (slider == 3U))
-    {
-        if (selected == HC04_DM_SPEED)
-        {
-            dm_speed_out_of_range = (value < HC04_DM_SPEED_MIN_RAD_S) || (value > HC04_DM_SPEED_MAX_RAD_S);
-            if (!dm_speed_out_of_range)
-            {
-                sky_dm_set_speed_limit(value);
-            }
-        }
-        return;
-    }
-    if ((value < 0.0f) || (value > 100.0f))
+    if ((selected != HC04_SKY_DM) || (value < 0.0f) || (value > 100.0f))
     {
         return;
     }
-    Hc04_Tune_t *p = &tunes[selected];
+
+    Hc04_Dm_t *dm = &dm_profiles[selected];
     const float scale = value / 100.0f;
     switch (slider)
     {
-        case 1U: p->kp = scale * p->kp_max; break;
-        case 2U: p->ki = scale * p->ki_max; break;
-        case 3U: p->kd = scale * p->kd_max; break;
-        default: return;
+        case 1U:
+            dm->kp = scale * dm->kp_max;
+            break;
+        case 2U:
+            dm->kd = fmaxf(HC04_KD_MIN, scale * HC04_KD_MAX);
+            break;
+        case 3U:
+            sky_dm_set_speed_limit(HC04_SKY_SPEED_MIN_RAD_S +
+                                   scale * (HC04_SKY_SPEED_MAX_RAD_S - HC04_SKY_SPEED_MIN_RAD_S));
+            return;
+        default:
+            return;
     }
-    uint8_t bit = (uint8_t)(1U << (slider - 1U));
-    if (is_dm)
-    {
-        dm_gains_pending[selected - HC04_DM_SPEED] |= bit;
-    }
-    else if (selected == HC04_2006_SPEED)
-    {
-        claw_gains_set |= bit;
-    }
-    else if (m3508.motor != NULL)
-    {
-        hc04_apply_dji_gains(m3508.motor->angle_pid, HC04_3508_POSITION, bit);
-    }
+    sky_dm_set_mit_gains(dm->kp, dm->kd);
 }
 
 static bool hc04_field_is(const char *field, const char *lowercase)
@@ -671,7 +560,8 @@ static void hc04_parse(uint32_t now)
         {
             id = 2L;
         }
-        else if (hc04_field_is(index, "kd"))
+        /* 旧版小程序第三个滑块仍用 kd 发报文，按物理滑块编号处理。 */
+        else if (hc04_field_is(index, "kd") || hc04_field_is(index, "speed"))
         {
             id = 3L;
         }
@@ -715,19 +605,10 @@ static void hc04_receive(uint32_t now)
             packet_open = false;
             text_key = '\0';
             text_invalid = false;
-            sky_grip_init();
-            claw_action = HC04_CLAW_IDLE;
-            if (flip_active)
+            if (lift_requested)
             {
-                CAN2_Send_DJI_Motor(m3508.motor, ZERO_OUTPUT);
-                flip_active = false;
-            }
-            dm_turn_active = false;
-            dm_forward = false;
-            sky_dm_bind_enabled(dm_bus, 0U);
-            if (dm_state != HC04_DM_OFF)
-            {
-                dm_state = HC04_DM_STOPPING;
+                second_lift_stop();
+                lift_requested = false;
             }
             pressed = 0U;
             status = "UART ERROR";
@@ -793,123 +674,116 @@ static void hc04_receive(uint32_t now)
     }
 }
 
-static void hc04_write_dm_gains(void)
+static BSP_CAN_Status_e hc04_send_neutral(const Hc04_Dm_t *dm)
 {
-    if (!dm_configured || ((dm_state != HC04_DM_OFF) && (dm_state != HC04_DM_ENABLED)))
-    {
-        return;
-    }
-    for (uint8_t loop = 0U; loop < 2U; loop++)
-    {
-        uint8_t pending = dm_gains_pending[loop];
-        if (pending == 0U)
-        {
-            continue;
-        }
-        const Hc04_Tune_t *p = &tunes[HC04_DM_SPEED + loop];
-        uint8_t gain = ((pending & 1U) != 0U) ? 0U : 1U;
-        uint8_t reg = (loop == 0U) ? HC04_DM_REG_SPEED_KP : HC04_DM_REG_POSITION_KP;
-        const float value = (gain == 0U) ? p->kp : p->ki;
-        uint32_t bits;
-        memcpy(&bits, &value, sizeof(bits));
-        if (CAN_Motor_DM_Write_Reg(dm_bus, dm_id, reg + gain, bits) == BSP_CAN_OK)
-        {
-            uint8_t mask = (uint8_t)(1U << gain);
-            dm_gains_set[loop] |= mask;
-            dm_gains_pending[loop] &= (uint8_t)~mask;
-        }
-        return;
-    }
+    return CAN_Motor_DM_MIT(dm->bus, dm->id, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f);
 }
 
-static void hc04_stop_dm(const char *reason)
+static void hc04_prepare_dm(Hc04_Dm_t *dm, uint32_t now)
 {
-    dm_turn_active = false;
-    dm_forward = false;
-    sky_dm_bind_enabled(dm_bus, 0U);
-    dm_state = HC04_DM_STOPPING;
-    status = reason;
-}
-
-static void hc04_run_dm(uint32_t now)
-{
-    if (dm_state == HC04_DM_OFF)
+    if (!dm->mode_sent)
     {
-        return;
-    }
-    if (dm_state == HC04_DM_STOPPING)
-    {
-        if (DM_Stop(dm_bus, DM_Mode_Pos_Speed, dm_id) == BSP_CAN_OK)
-        {
-            dm_state = HC04_DM_OFF;
-        }
-        return;
-    }
-    if ((dm_state != HC04_DM_ENABLED) && (now - dm_enable_ms >= HC04_FEEDBACK_MS))
-    {
-        hc04_stop_dm((dm_state == HC04_DM_WAIT_PROTECTION) ? "DM OC NO CONFIRM" : "DM NO ENABLE RX");
-        return;
-    }
-    if (dm_state == HC04_DM_WAIT_PROTECTION)
-    {
-        if (!dm_protection_ready)
-        {
-            return;
-        }
-        BSP_CAN_Status_e result = hc04_request_dm_position();
+        const BSP_CAN_Status_e result = DM_Set_Mode(dm->bus, dm->id, DM_Mode_MIT);
         if (result == BSP_CAN_OK)
         {
-            dm_enable_ms = now;
-            dm_state = HC04_DM_READ_POSITION;
-            status = "DM WAIT ENABLE";
+            dm->mode_sent = true;
+            dm->state_ms = now;
         }
         else if (result != BSP_CAN_BUSY)
         {
-            hc04_stop_dm("DM SEND ERROR");
+            dm->state = HC04_DM_OFF;
+            status = "DM MODE ERROR";
         }
         return;
     }
-    if (dm_state == HC04_DM_READ_POSITION)
+    if (now - dm->state_ms < HC04_MODE_DELAY_MS)
     {
-        if (!dm_position_ready)
-        {
-            return;
-        }
-        dm_hold_rad = dm_position;
-        if (!isfinite(dm_hold_rad) || (fabsf(dm_hold_rad) > HC04_DM_PMAX_RAD))
-        {
-            hc04_stop_dm("DM POSITION RANGE");
-            return;
-        }
-        dm_rx.received = false;
-        if ((hc04_dm_send_position(dm_hold_rad) != BSP_CAN_OK) ||
-            (DM_Start(dm_bus, DM_Mode_Pos_Speed, dm_id) != BSP_CAN_OK))
-        {
-            hc04_stop_dm("DM SEND ERROR");
-            return;
-        }
-        dm_state = HC04_DM_WAIT_ENABLE;
         return;
     }
 
-    Hc04_DmFeedback_t feedback;
-    bool fresh = hc04_read_dm(&feedback);
-    if ((dm_state == HC04_DM_WAIT_ENABLE) && fresh && (feedback.state == 1U))
+    const BSP_CAN_Status_e result = DM_Start(dm->bus, DM_Mode_MIT, dm->id);
+    if (result == BSP_CAN_OK)
     {
-        sky_dm_bind_enabled(dm_bus, dm_id);
-        dm_state = HC04_DM_ENABLED;
-        status = "DM ENABLED";
+        dm->state = HC04_DM_WAIT_POSITION;
     }
-    if ((fresh && (feedback.state >= 8U)) ||
-        ((dm_state == HC04_DM_ENABLED) && (!fresh || (feedback.state != 1U))))
+    else if (result != BSP_CAN_BUSY)
     {
-        hc04_stop_dm("DM FEEDBACK ERROR");
+        dm->state = HC04_DM_OFF;
+        status = "DM START ERROR";
+    }
+}
+
+static BSP_CAN_Status_e hc04_run_ground(Hc04_Dm_t *dm, const DM_Motor_msg *feedback, uint32_t now)
+{
+    const float closed = (GROUND_DIR > 0) ? GROUND_MAX : GROUND_MIN;
+    const float target = dm->moving ? (dm->forward ? closed : GROUND_ZERO) : dm->hold_rad;
+    const uint32_t elapsed = now - dm->command_ms;
+    dm->command_ms = now;
+    return ground_dm_step(dm->bus, dm->id, feedback, target, GROUND_MAX_SPEED, elapsed, &dm->reference_rad);
+}
+
+static void hc04_run_dm(Hc04_Dm_t *dm, bool sky, uint32_t now)
+{
+    if (dm->state == HC04_DM_OFF)
+    {
         return;
     }
-    if (dm_turn_active)
+    if (dm->state == HC04_DM_STOPPING)
     {
-        sky_dm_update_position(hc04_dm_position_rad(&feedback));
-        if (dm_forward)
+        if (DM_Stop(dm->bus, DM_Mode_MIT, dm->id) == BSP_CAN_OK)
+        {
+            dm->state = HC04_DM_OFF;
+        }
+        return;
+    }
+    if (dm->state == HC04_DM_PREPARE)
+    {
+        hc04_prepare_dm(dm, now);
+        return;
+    }
+
+    DM_Motor_msg feedback;
+    const bool has_feedback = hc04_read_dm(dm, &feedback);
+    if (!has_feedback && !dm->feedback_id_requested)
+    {
+        /* 模式写入未带回反馈 ID 时，另读一次 MST_ID。使能帧已经发出。 */
+        const BSP_CAN_Status_e result = CAN_Motor_DM_Read_Reg(dm->bus, dm->id, DM_REG_MST_ID);
+        dm->feedback_id_requested = (result != BSP_CAN_BUSY);
+    }
+    if (!has_feedback || !isfinite(feedback.position_rad) || (feedback.ERR > 1U))
+    {
+        dm->state = HC04_DM_WAIT_POSITION;
+        if (has_feedback && (feedback.ERR > 1U))
+        {
+            status = "DM ERROR";
+        }
+        (void)hc04_send_neutral(dm);
+        return;
+    }
+    if (dm->state == HC04_DM_WAIT_POSITION)
+    {
+        dm->reference_rad = feedback.position_rad;
+        dm->hold_rad = feedback.position_rad;
+        dm->command_ms = now;
+        dm->state = HC04_DM_RUNNING;
+        if (dm->moving)
+        {
+            hc04_start_motion(dm, feedback.ERR == 0U);
+        }
+        else
+        {
+            status = "DM READY";
+        }
+    }
+
+    if (sky)
+    {
+        sky_dm_update_position(feedback.position_rad);
+        if (!dm->moving)
+        {
+            sky_dm_hold_position();
+        }
+        else if (dm->forward)
         {
             dm_trun();
         }
@@ -917,15 +791,32 @@ static void hc04_run_dm(uint32_t now)
         {
             dm_turnback();
         }
+        dm->reference_rad = sky_dm_reference_rad();
+        return;
     }
-    else if (now - dm_send_ms >= HC04_IDLE_SEND_MS)
+
+    const BSP_CAN_Status_e result = hc04_run_ground(dm, &feedback, now);
+    if ((result != BSP_CAN_OK) && (result != BSP_CAN_BUSY))
     {
-        if (hc04_dm_send_position(dm_hold_rad) != BSP_CAN_OK)
-        {
-            hc04_stop_dm("DM SEND ERROR");
-        }
-        dm_send_ms = now;
+        status = "DM SEND ERROR";
     }
+}
+
+static void hc04_run_lift(uint32_t now)
+{
+    if (!lift_requested)
+    {
+        return;
+    }
+    if (!hc04_dji_has_feedback(&m3508, now))
+    {
+        second_lift_stop();
+        lift_requested = false;
+        status = "M3508 NO FEEDBACK";
+        return;
+    }
+
+    (void)second_lift_run(LIFT2_LEVEL_3, LIFT2_LEVEL_3_ECD);
 }
 
 static void hc04_display(uint32_t now)
@@ -935,70 +826,21 @@ static void hc04_display(uint32_t now)
         return;
     }
 
-    const Hc04_Tune_t *p = &tunes[selected];
-    float actual = 0.0f;
-    float effort = 0.0f;
-    const char *effort_unit = "raw";
-    char gains[36];
-    char speed_line[48] = "";
-    bool has_feedback;
-    snprintf(gains, sizeof(gains), "P%.2f I%.2f D%.2f", (double)p->kp, (double)p->ki, (double)p->kd);
-    if (selected == HC04_2006_SPEED)
-    {
-        actual = (float)m2006.rpm / SKY_RATIO;
-        effort = (float)m2006.current / 1000.0f;
-        effort_unit = "A";
-        has_feedback = hc04_dji_has_feedback(&m2006, now);
-    }
-    else if (selected == HC04_3508_POSITION)
-    {
-        actual = (float)m3508.ecd * 360.0f / (8192.0f * SKY_ARM_M3508_RATIO);
-        effort = (float)m3508.current;
-        has_feedback = hc04_dji_has_feedback(&m3508, now);
-    }
-    else
-    {
-        Hc04_DmFeedback_t feedback;
-        has_feedback = hc04_read_dm(&feedback);
-        uint8_t set = dm_gains_set[selected - HC04_DM_SPEED];
-        char proportional[12] = "--";
-        char integral[12] = "--";
-        if ((set & 1U) != 0U)
-        {
-            snprintf(proportional, sizeof(proportional), "%.2f", (double)p->kp);
-        }
-        if ((set & 2U) != 0U)
-        {
-            snprintf(integral, sizeof(integral), "%.2f", (double)p->ki);
-        }
-        if (selected == HC04_DM_SPEED)
-        {
-            float limit_rad_s = fminf(sky_dm_get_speed_limit(), HC04_DM_SPEED_MAX_RAD_S);
-            unsigned int limit = (unsigned int)(limit_rad_s * 100.0f + 0.5f);
-            snprintf(gains, sizeof(gains), "P%s I%s", proportional, integral);
-            snprintf(speed_line, sizeof(speed_line), "[d,0,120,Vlim %u.%02u rad/s%s]\r\n",
-                     limit / 100U, limit % 100U, dm_speed_out_of_range ? " !RANGE" : "");
-        }
-        else
-        {
-            snprintf(gains, sizeof(gains), "P%s I%s D--", proportional, integral);
-        }
-        if (has_feedback)
-        {
-            actual = (selected == HC04_DM_SPEED) ? hc04_dm_speed_rad_s(&feedback) :
-                     hc04_dm_position_rad(&feedback);
-            effort = (float)feedback.torque;
-        }
-    }
-
-    int size = snprintf(tx, sizeof(tx),
-                        "[d-c]\r\n[d,0,0,%s]\r\n[d,0,20,%s %s]\r\n"
-                        "[d,0,40,K%u RX%lu %s]\r\n"
-                        "[d,0,60,%s]\r\n[d,0,80,PV %+.2f]\r\n"
-                        "[d,0,100,OUT %+.2f %s]\r\n%s",
-                        has_feedback ? "CAN RX OK" : "CAN NO RX", p->name, p->unit, (unsigned int)last_key,
-                        (unsigned long)rx_bytes, status, gains,
-                        (double)actual, (double)effort, effort_unit, speed_line);
+    const Hc04_Dm_t *dm = &dm_profiles[selected];
+    DM_Motor_msg feedback;
+    const bool has_feedback = hc04_read_dm(dm, &feedback);
+    const bool enabled = (dm->state == HC04_DM_RUNNING) && has_feedback && (feedback.ERR == 1U);
+    const float speed = (selected == HC04_SKY_DM) ? sky_dm_get_speed_limit() : GROUND_MAX_SPEED;
+    const int size = snprintf(tx, sizeof(tx),
+                              "[d-c]\r\n[d,0,0,%s %s]\r\n[d,0,20,%s]\r\n"
+                              "[d,0,40,K%u RX%lu %s]\r\n[d,0,60,P%.2f D%.2f V%.2f]\r\n"
+                              "[d,0,80,PV %+.3f rad]\r\n[d,0,100,OUT %+.2f Nm]\r\n",
+                              dm->name, enabled ? "ON" : "OFF",
+                              has_feedback ? "CAN RX OK" : "CAN NO RX",
+                              (unsigned int)last_key, (unsigned long)rx_bytes, status,
+                              (double)dm->kp, (double)dm->kd, (double)speed,
+                              has_feedback ? (double)feedback.position_rad : 0.0,
+                              has_feedback ? (double)feedback.torque_nm : 0.0);
     if (hc04_start_tx(size))
     {
         display_ms = now;
@@ -1025,47 +867,15 @@ static void hc04_plot(uint32_t now)
         return;
     }
 
-    int size;
-    if (selected == HC04_2006_SPEED)
+    const Hc04_Dm_t *dm = &dm_profiles[selected];
+    DM_Motor_msg feedback;
+    if ((dm->state != HC04_DM_RUNNING) || !isfinite(dm->reference_rad) || !hc04_read_dm(dm, &feedback))
     {
-        if (!hc04_dji_has_feedback(&m2006, now))
-        {
-            return;
-        }
-        float target_rpm = (float)m2006.motor->target_speed / SKY_RATIO;
-        size = snprintf(tx, sizeof(tx), "[p,%.2f,%.2f]\r\n", (double)target_rpm, (double)((float)m2006.rpm / SKY_RATIO));
+        return;
     }
-    else if (selected == HC04_3508_POSITION)
-    {
-        if (!flip_active || !hc04_dji_has_feedback(&m3508, now))
-        {
-            return;
-        }
-        const float deg_per_count = 360.0f / (8192.0f * SKY_ARM_M3508_RATIO);
-        size = snprintf(tx, sizeof(tx), "[p,%.2f,%.2f]\r\n", (double)((float)m3508.motor->target_ecd * deg_per_count),
-                        (double)((float)m3508.ecd * deg_per_count));
-    }
-    else
-    {
-        Hc04_DmFeedback_t feedback;
-        if ((dm_state != HC04_DM_ENABLED) || !hc04_read_dm(&feedback))
-        {
-            return;
-        }
-        const float actual_rad = hc04_dm_position_rad(&feedback);
-        const float target_rad = dm_turn_active ? sky_dm_target_rad(dm_forward) : dm_hold_rad;
-        if (selected == HC04_DM_SPEED)
-        {
-            const float speed_ref = hc04_dm_speed_ref_rad_s(target_rad - actual_rad);
-            size = snprintf(tx, sizeof(tx), "[p,%.3f,%.3f]\r\n", (double)speed_ref,
-                            (double)hc04_dm_speed_rad_s(&feedback));
-        }
-        else
-        {
-            size = snprintf(tx, sizeof(tx), "[p,%.3f,%.3f]\r\n", (double)target_rad, (double)actual_rad);
-        }
-    }
-    if (hc04_start_tx(size))
+    if (hc04_start_tx(snprintf(tx, sizeof(tx), "[p,%.3f,%.3f,%.3f]\r\n",
+                              (double)dm->reference_rad, (double)feedback.position_rad,
+                              (double)feedback.torque_nm)))
     {
         plot_ms = now;
     }
@@ -1078,27 +888,23 @@ static void hc04_justfloat_plot(uint32_t now)
         return;
     }
 
-    Hc04_DmFeedback_t feedback;
-    if ((dm_state != HC04_DM_ENABLED) || !hc04_read_dm(&feedback))
+    const Hc04_Dm_t *dm = &dm_profiles[selected];
+    DM_Motor_msg feedback;
+    if ((dm->state != HC04_DM_RUNNING) || !isfinite(dm->reference_rad) || !hc04_read_dm(dm, &feedback))
     {
         return;
     }
-
-    const float torque_nm = (float)feedback.torque * (2.0f * HC04_DM_TMAX_NM / 4095.0f) - HC04_DM_TMAX_NM;
-    const float actual_rad = hc04_dm_position_rad(&feedback);
-    const float target_rad = dm_turn_active ? sky_dm_target_rad(dm_forward) : dm_hold_rad;
     const float channels[] = {
-        torque_nm,
-        torque_nm / HC04_DM_OUTPUT_NM_PER_A,
-        hc04_dm_speed_rad_s(&feedback),
-        actual_rad,
-        hc04_dm_speed_ref_rad_s(target_rad - actual_rad),
-        target_rad
+        feedback.torque_nm,
+        0.0f,  // 保留原测试前馈通道
+        feedback.speed_rad_s,
+        feedback.position_rad,
+        dm->reference_rad - feedback.position_rad,
+        dm->reference_rad
     };
     static const uint8_t tail[] = {0x00U, 0x00U, 0x80U, 0x7FU};
     _Static_assert(sizeof(float) == 4U, "JustFloat requires float32");
 
-    /* STM32F407 的 float32 按小端排列，直接写入串口缓冲。 */
     memcpy(tx, channels, sizeof(channels));
     memcpy(tx + sizeof(channels), tail, sizeof(tail));
     if (hc04_start_tx(sizeof(channels) + sizeof(tail)))
@@ -1119,7 +925,6 @@ void hc04_run(void)
         return;
     }
     control_ms = now;
-    hc04_read_dji(&m2006, now);
     hc04_read_dji(&m3508, now);
     hc04_receive(now);
     if (rx_needs_restart)
@@ -1131,13 +936,9 @@ void hc04_run(void)
         }
     }
 
-    hc04_run_dm(now);
-    hc04_run_claw();
-    if (flip_active)
-    {
-        m3508_turn();
-    }
-    hc04_write_dm_gains();
+    hc04_run_dm(&dm_profiles[HC04_SKY_DM], true, now);
+    hc04_run_dm(&dm_profiles[HC04_GROUND_DM], false, now);
+    hc04_run_lift(now);
     if (HC04_TX_JUSTFLOAT)
     {
         hc04_justfloat_plot(now);

@@ -42,6 +42,22 @@
             }
         },
         {
+            "name": "f407-arm-remote",
+            "inherits": "f407-debug",
+            "cacheVariables": {
+                "ARM_REMOTE_TEST": "ON",
+                "HC04_TUNING": "OFF"
+            }
+        },
+        {
+            "name": "h723-arm-remote",
+            "inherits": "h723-debug",
+            "cacheVariables": {
+                "ARM_REMOTE_TEST": "ON",
+                "HC04_TUNING": "OFF"
+            }
+        },
+        {
             "name": "Debug",
             "inherits": "h723-debug",
             "binaryDir": "${sourceDir}/build/h723-debug"
@@ -53,6 +69,14 @@
         }
     ],
     "buildPresets": [
+        {
+            "name": "f407-arm-remote",
+            "configurePreset": "f407-arm-remote"
+        },
+        {
+            "name": "h723-arm-remote",
+            "configurePreset": "h723-arm-remote"
+        },
         {
             "name": "f407-debug",
             "configurePreset": "f407-debug"

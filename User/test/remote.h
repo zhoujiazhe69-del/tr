@@ -3,12 +3,10 @@
 
 #include <stdint.h>
 
-#include "bsp_can.h"
+#include "Arm_control.h"
+#include "motor_can.h"
 
-/* 四麦轮暂按 M3508 接入；CAN 分配待定，接线确定后修改。 */
-#ifndef REMOTE_CAN
-#define REMOTE_CAN              BSP_CAN_BUS_1    // 暂用 CAN1
-#endif
+#define REMOTE_CAN              MOTOR_DJI_CAN   // 四麦轮 M3508
 
 /* 电调 ID 待定：1~8；0 表示跳过该轮，不发送指令。 */
 #ifndef REMOTE_LF_ID
@@ -29,18 +27,15 @@
 #define REMOTE_FORWARD_SCALE      1.0f          // CH3 前后，优先使用
 #define REMOTE_FORWARD_ONLY_SCALE 1.0f          // CH2 只前进，CH3 回中时使用
 #define REMOTE_SIDE_SCALE         1.0f          // CH4 左右平移
-#define REMOTE_GROUND_GRIP_SPEED  0.3f          // CH8 夹取靠近速度，输出轴 rad/s
+#define REMOTE_GROUND_GRIP_SPEED  GROUND_MAX_SPEED // CH9 夹取靠近速度，输出轴 rad/s
 
 typedef enum
 {
     REMOTE_SKY_MODE = 0,
     REMOTE_GROUND_MODE,
-    REMOTE_BALL_MODE
+    REMOTE_BALL_MODE,
+    REMOTE_WAIT_MODE            // 尚无有效的 CH6 档位
 } Remote_Mode_e;
-
-#ifndef REMOTE_MODE
-#define REMOTE_MODE             REMOTE_SKY_MODE
-#endif
 
 typedef struct
 {
@@ -55,11 +50,20 @@ typedef struct
 
 extern Remote_Chassis_t remote_chassis;
 
-/* 先注册 DJI、DM 反馈并启动对应 CAN，再调用 remote_init。
- * remote_run 每 1~5 ms 调用，处理底盘和当前模式。 */
+/* 先注册 DJI、DM 反馈并启动对应 CAN，再调用 remote_init。 */
 void remote_init(void);
-/* 只控制天空的三台电机，等遥控开关动作后才给运动目标。 */
+
+/* 只测试上层机构，保留 CH6 三种模式，不初始化或控制底盘。 */
+void remote_arm_init(void);
+
+/* 只控制天空三台电机和吸盘。电机等开关动作，吸盘从首帧起跟随 CH7。 */
 void remote_sky_only_init(void);
+
+/* 每 1~5 ms 调用。CH9 切换当前夹爪的夹取和松开。
+ * CH6 负档选大地，中档选球。CH7 控制一级抬升，夹爪未保持时低档给定 3.5 rad。
+ * 大地和球模式都用 CH10 连续调节二级高度。切档后需重新拨 CH9 才控制共用夹爪。
+ * 球模式 CH5 高档开吸盘，低档关吸盘。
+ * CH6 正档选天空，CH5 切换水平和竖直，CH8 每按一次翻转 90°，CH7 正档开气泵。 */
 void remote_run(void);
 
 #endif /* TEST_REMOTE_H */

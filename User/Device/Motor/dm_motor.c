@@ -5,6 +5,7 @@
 #include "task.h"
 
 #include <math.h>
+#include <string.h>
 
 uint8_t DM_Start_Cmd[8]       = {0xFFU, 0xFFU, 0xFFU, 0xFFU, 0xFFU, 0xFFU, 0xFFU, 0xFCU}; //起始帧
 uint8_t DM_Stop_Cmd[8]        = {0xFFU, 0xFFU, 0xFFU, 0xFFU, 0xFFU, 0xFFU, 0xFFU, 0xFDU}; //停止帧
@@ -18,6 +19,8 @@ DM_Motor dm_motor;
 static const DM_MIT_Config_t dm4340_config = {12.5f, 10.0f, 28.0f};
 static const DM_MIT_Config_t dm10010l_config = {12.5f, 25.0f, 200.0f};
 static const DM_MIT_Config_t dm4310_config = {12.5f, 30.0f, 10.0f};
+static const DM_MIT_Config_t *dm_bus_configs[BSP_CAN_BUS_COUNT][DM4310_ID + 1U];
+static uint16_t dm_feedback_ids[BSP_CAN_BUS_COUNT][DM4310_ID + 1U];
 
 const DM_MIT_Config_t *DM_Motor_Get_Config(uint32_t motor_id)
 {
@@ -45,6 +48,39 @@ static DM_Motor_msg *DM_Motor_Find(DM_Motor *motors, uint32_t motor_id)
         case DM4310_ID: return &motors->DM4310_ID4;
         default: return NULL;
     }
+}
+
+BSP_CAN_Status_e DM_Motor_Set_Config(BSP_CAN_Bus_e can_bus, uint32_t motor_id, const DM_MIT_Config_t *config)
+{
+    DM_Motor_msg *motor = DM_Motor_Find(&dm_motor, motor_id);
+    if (((unsigned int)can_bus >= BSP_CAN_BUS_COUNT) || (motor == NULL))
+    {
+        return BSP_CAN_INVALID_ARGUMENT;
+    }
+    if ((config != NULL) && (!isfinite(config->p_max) || !isfinite(config->v_max) ||
+        !isfinite(config->t_max) || (config->p_max <= 0.0f) || (config->v_max <= 0.0f) || (config->t_max <= 0.0f)))
+    {
+        return BSP_CAN_INVALID_ARGUMENT;
+    }
+
+    UBaseType_t interrupt_mask = taskENTER_CRITICAL_FROM_ISR();
+    dm_bus_configs[can_bus][motor_id] = config;
+    dm_feedback_ids[can_bus][motor_id] = DMReturn_ID;
+    if (motor->can_bus == can_bus)
+    {
+        motor->received = false;
+    }
+    taskEXIT_CRITICAL_FROM_ISR(interrupt_mask);
+    return BSP_CAN_OK;
+}
+
+static const DM_MIT_Config_t *DM_Motor_Get_Bus_Config(BSP_CAN_Bus_e can_bus, uint32_t motor_id)
+{
+    if ((motor_id <= DM4310_ID) && (dm_bus_configs[can_bus][motor_id] != NULL))
+    {
+        return dm_bus_configs[can_bus][motor_id];
+    }
+    return DM_Motor_Get_Config(motor_id);
 }
 
 bool DM_Motor_Get_Feedback(BSP_CAN_Bus_e can_bus, uint32_t motor_id, DM_Motor_msg *feedback)
@@ -114,7 +150,11 @@ BSP_CAN_Status_e CAN_Motor_DM_MIT(BSP_CAN_Bus_e can_bus, uint32_t ID,
     uint16_t kd_uint;
     uint16_t t_uint;
 
-    const DM_MIT_Config_t *config = DM_Motor_Get_Config(ID);
+    if ((unsigned int)can_bus >= BSP_CAN_BUS_COUNT)
+    {
+        return BSP_CAN_INVALID_ARGUMENT;
+    }
+    const DM_MIT_Config_t *config = DM_Motor_Get_Bus_Config(can_bus, ID);
     if (config == NULL)
     {
         return BSP_CAN_UNSUPPORTED;
@@ -140,6 +180,19 @@ BSP_CAN_Status_e CAN_Motor_DM_MIT(BSP_CAN_Bus_e can_bus, uint32_t ID,
     send_data_DM[7] = (uint8_t)t_uint;
 
     return DM_CAN_Send_Frame(can_bus, ID, send_data_DM);
+}
+
+BSP_CAN_Status_e CAN_Motor_DM_Speed(BSP_CAN_Bus_e can_bus, uint32_t id, float speed_rad_s)
+{
+    if ((id > BSP_CAN_STANDARD_ID_MAX - 0x200U) || !isfinite(speed_rad_s))
+    {
+        return BSP_CAN_INVALID_ARGUMENT;
+    }
+
+    /* 与达妙 SDK 一致，速度为小端 float，后四字节补零。 */
+    uint8_t data[8] = {0};
+    memcpy(data, &speed_rad_s, sizeof(speed_rad_s));
+    return DM_CAN_Send_Frame(can_bus, 0x200U + id, data);
 }
 
 void CAN_Motor_DM_Pos_Speed(BSP_CAN_Bus_e can_bus, uint32_t ID, float p_des, float v_des)
@@ -201,6 +254,18 @@ void CAN_Motor_DM_Pos_Speed_Current(BSP_CAN_Bus_e can_bus, uint32_t ID, float p_
 }
 
 /*----------------------------------------------------------操作达妙电机寄存器-------------------------------------------------------------*/
+BSP_CAN_Status_e CAN_Motor_DM_Read_Reg(BSP_CAN_Bus_e can_bus, uint32_t motor_id, uint8_t rid)
+{
+    if (motor_id > BSP_CAN_STANDARD_ID_MAX)
+    {
+        return BSP_CAN_INVALID_ARGUMENT;
+    }
+    const uint8_t data[8] = {
+        (uint8_t)(motor_id & 0xFFU), (uint8_t)(motor_id >> 8), 0x33U, rid
+    };
+    return DM_CAN_Send_Frame(can_bus, 0x7FFU, data);
+}
+
 BSP_CAN_Status_e CAN_Motor_DM_Write_Reg(BSP_CAN_Bus_e can_bus, uint32_t motor_id, uint8_t rid, uint32_t value)
 {
     uint8_t send_data[8];
@@ -250,7 +315,7 @@ void CAN_Motor_DM_Feedback_Update(BSP_CAN_Bus_e can_bus, DM_Motor *motor_data, c
     }
     uint8_t id = rx_data[0] & 0x0FU;
     DM_Motor_msg *msg = DM_Motor_Find(motor_data, id);
-    const DM_MIT_Config_t *config = DM_Motor_Get_Config(id);
+    const DM_MIT_Config_t *config = DM_Motor_Get_Bus_Config(can_bus, id);
     if ((msg == NULL) || (config == NULL))
     {
         return;
@@ -267,6 +332,7 @@ void CAN_Motor_DM_Feedback_Update(BSP_CAN_Bus_e can_bus, DM_Motor *motor_data, c
     msg->speed_rad_s = (float)msg->speed * (2.0f * config->v_max) / 4095.0f - config->v_max;
     msg->torque_nm = (float)msg->torque * (2.0f * config->t_max) / 4095.0f - config->t_max;
     msg->can_bus = can_bus;
+    msg->rx_ms = BSP_GetTickMs();
     msg->received = true;
 }
 
@@ -434,21 +500,53 @@ void DM_Clear_Error(BSP_CAN_Bus_e can_bus, uint8_t mode, uint32_t ID)
 /*---------------------------------------------------------------DM电机接收回调---------------------------------------------------------------*/
 static void DM_Motor_CAN_RxCallback(BSP_CAN_Bus_e can_bus, const BSP_CAN_Frame_t *receive_message)
 {
-    if ((receive_message == NULL) ||
-        (receive_message->id != DMReturn_ID) ||
-        (receive_message->length != 8U))
+    if ((receive_message == NULL) || (receive_message->length != 8U) ||
+        ((unsigned int)can_bus >= BSP_CAN_BUS_COUNT))
     {
         return;
     }
 
-    CAN_Motor_DM_Feedback_Update(can_bus, &dm_motor, receive_message->data);
+    const uint8_t *data = receive_message->data;
+    const uint8_t id = data[0] & 0x0FU;
+    if (DM_Motor_Find(&dm_motor, id) == NULL)
+    {
+        return;
+    }
+
+    /* MST_ID 的读回值与应答帧 ID 一致。寄存器应答不更新位置缓存。 */
+    if ((data[0] == id) && (data[1] == 0U))
+    {
+        if ((data[2] == 0x33U) && (data[3] == DM_REG_MST_ID))
+        {
+            const uint32_t feedback_id = (uint32_t)data[4] | ((uint32_t)data[5] << 8) |
+                                         ((uint32_t)data[6] << 16) | ((uint32_t)data[7] << 24);
+            if ((feedback_id <= BSP_CAN_STANDARD_ID_MAX) && (feedback_id == receive_message->id))
+            {
+                dm_feedback_ids[can_bus][id] = (uint16_t)feedback_id;
+            }
+            return;
+        }
+        if ((data[2] == 0x55U) && ((data[3] == DM_REG_CTRL_MODE) || (data[3] == DM_REG_OC_VALUE)))
+        {
+            return;
+        }
+    }
+
+    if (receive_message->id == dm_feedback_ids[can_bus][id])
+    {
+        CAN_Motor_DM_Feedback_Update(can_bus, &dm_motor, data);
+    }
 }
 
 /*---------------------------------------------------------------DM电机初始化---------------------------------------------------------------*/
+BSP_CAN_Status_e DM_Motor_InitBus(BSP_CAN_Bus_e bus)
+{
+    return BSP_CAN_RegisterRxCallback(bus, DM_Motor_CAN_RxCallback);
+}
+
 void DM_Motor_Init(void)
 {
-    /*三路CAN均可连接DM电机；BSP允许它与DJI等设备同时注册在同一路总线上*/
-    (void)BSP_CAN_RegisterRxCallback(BSP_CAN_BUS_1, DM_Motor_CAN_RxCallback);
-    (void)BSP_CAN_RegisterRxCallback(BSP_CAN_BUS_2, DM_Motor_CAN_RxCallback);
-    (void)BSP_CAN_RegisterRxCallback(BSP_CAN_BUS_3, DM_Motor_CAN_RxCallback);
+    (void)DM_Motor_InitBus(BSP_CAN_BUS_1);
+    (void)DM_Motor_InitBus(BSP_CAN_BUS_2);
+    (void)DM_Motor_InitBus(BSP_CAN_BUS_3);
 }

@@ -2,6 +2,10 @@
 
 #include <math.h>
 
+#if defined(HC04_TUNING)
+#include "hc04.h"
+#endif
+
 /* 调试器给定值。抬升角度相对各自零位，填有限值后该级才发送位置目标。 */
 static volatile float test_lift1_angle_rad = NAN;
 static volatile float test_lift2_angle_rad = NAN;
@@ -12,37 +16,62 @@ static volatile float test_sky_speed_rad_s = 0.0f;
 
 static volatile BSP_CAN_Status_e test_lift_init_status = BSP_CAN_ERROR;
 static volatile BSP_CAN_Status_e test_ground_init_status = BSP_CAN_ERROR;
+static volatile uint32_t dji_tx_failed_cycles;    // 至少一组 DJI 控制帧未能发送的周期数
 
 /*---------------------------------------------------------------基础初始化---------------------------------------------------------------*/
 void test_init(void)
 {
     BSP_TimeInit();
 
-    /* 先注册电机反馈解析，再启动当前板子的 CAN。 */
-    DJI_Motor_Init();
-    DM_Motor_Init();
-    for (uint8_t bus = 0U; bus < board_config.can_bus_count; bus++)
+#if defined(HC04_TUNING)
+    if (hc04_init() != BSP_OK)
     {
-        if (BSP_CAN_Start((BSP_CAN_Bus_e)bus) != BSP_CAN_OK)
-        {
-            Error_Handler();
-        }
+        Error_Handler();
+    }
+#else
+    /* 两路反馈都注册成功后再启动 CAN，避免另一种电机协议参与解析。 */
+    if ((DJI_Motor_InitBus(MOTOR_DJI_CAN) != BSP_CAN_OK) ||
+        (DM_Motor_InitBus(MOTOR_DM_CAN) != BSP_CAN_OK))
+    {
+        Error_Handler();
+        return;
     }
 
+    if ((BSP_CAN_Start(MOTOR_DJI_CAN) != BSP_CAN_OK) ||
+        (BSP_CAN_Start(MOTOR_DM_CAN) != BSP_CAN_OK))
+    {
+        Error_Handler();
+        return;
+    }
+
+#if defined(ARM_REMOTE_TEST)
+    remote_arm_init();
+#else
     /* 选择一项，与 test_run 中对应的测试调用配对启用。 */
     // test_lift_init_status = lift_init();
     // test_ground_init_status = ground_init();
     // sky_init();
-    remote_sky_only_init();
+    remote_init();
+#endif
+#endif
 }
 
 /*---------------------------------------------------------------测试循环---------------------------------------------------------------*/
 void test_run(void)
 {
+    DJI_Motor_BeginCycle();
+#if defined(HC04_TUNING)
+    hc04_run();
+#else
     // test_lift();
     // test_ground_grip();
     // test_sky_grip();
     remote_run();
+#endif
+    if (DJI_Motor_EndCycle() != BSP_CAN_OK)
+    {
+        dji_tx_failed_cycles++;
+    }
 }
 
 /*---------------------------------------------------------------两级抬升测试---------------------------------------------------------------*/

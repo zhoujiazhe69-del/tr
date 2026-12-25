@@ -63,6 +63,10 @@ void Error_Handler(void);
 #define BMI088_ACC_CS_GPIO_Port GPIOC
 #define BMI088_GYRO_CS_Pin GPIO_PIN_3
 #define BMI088_GYRO_CS_GPIO_Port GPIOC
+#define SUCTION_EN_Pin GPIO_PIN_8
+#define SUCTION_EN_GPIO_Port GPIOC
+#define BALL_SUCTION_EN_Pin GPIO_PIN_7
+#define BALL_SUCTION_EN_GPIO_Port GPIOC
 
 /* USER CODE BEGIN Private defines */
 

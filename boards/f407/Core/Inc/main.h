@@ -57,6 +57,10 @@ void Error_Handler(void);
 /* USER CODE END EFP */
 
 /* Private defines -----------------------------------------------------------*/
+#define SUCTION_EN_Pin GPIO_PIN_8
+#define SUCTION_EN_GPIO_Port GPIOC
+#define BALL_SUCTION_EN_Pin GPIO_PIN_7
+#define BALL_SUCTION_EN_GPIO_Port GPIOC
 
 /* USER CODE BEGIN Private defines */
 

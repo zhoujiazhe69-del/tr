@@ -1,5 +1,8 @@
 #include "dji_motor.h"
 
+#include <stdbool.h>
+#include <string.h>
+
 #define DJI_SEND_ID_200                 0x200U                  //M2006、M3508的ID1~4发送标识符
 #define DJI_SEND_ID_1FF                 0x1FFU                  //M2006、M3508的ID5~8和GM6020的ID1~4发送标识符
 #define DJI_SEND_ID_2FF                 0x2FFU                  //GM6020的ID5~7发送标识符
@@ -50,25 +53,43 @@ M6020 motor_6020 =
     .ID7 = DJI_MOTOR_INIT(DJI_MOTOR_GM6020, 7U, motor_6020_speed.ID7, motor_6020_angle.ID7),
 };
 
+typedef enum
+{
+    DJI_GROUP_200,
+    DJI_GROUP_1FF,
+    DJI_GROUP_2FF,
+    DJI_GROUP_COUNT
+} DJI_Send_Group_e;
+
+static const uint32_t send_ids[DJI_GROUP_COUNT] =
+{
+    [DJI_GROUP_200] = DJI_SEND_ID_200,
+    [DJI_GROUP_1FF] = DJI_SEND_ID_1FF,
+    [DJI_GROUP_2FF] = DJI_SEND_ID_2FF
+};
+
 typedef struct
 {
     uint32_t feedback_id;               //电机反馈标识符
-    uint32_t send_id;                   //电机发送标识符
+    DJI_Send_Group_e group;             //电机所在的控制帧
     uint8_t send_slot;                  //电机在8字节报文中的位置
     float output_max;                   //对应电机输出范围
 } DJI_Motor_Protocol_t;
 
 typedef struct
 {
-    int16_t send_200[4];                                                        //CAN1/CAN2/CAN3发送缓存，2006和3508ID1~4电机对应的输出
-    int16_t send_1ff[4];                                                        //CAN1/CAN2/CAN3发送缓存，2006和3508ID5~8电机以及6020ID1~4电机对应的输出
-    int16_t send_2ff[4];                                                        //CAN1/CAN2/CAN3发送缓存，6020ID5~7电机对应的输出
-    DJI_Motor_t *feedback_map[DJI_FEEDBACK_ID_MAX - DJI_FEEDBACK_ID_MIN + 1U];  //CAN1/CAN2/CAN3反馈映射表，索引为反馈ID减去最小反馈ID
+    int16_t output[4];
+    bool pending;                       //本周期至少有一台电机更新
+} DJI_Send_Frame_t;
+
+typedef struct
+{
+    DJI_Send_Frame_t frames[DJI_GROUP_COUNT];
+    DJI_Motor_t *feedback_map[DJI_FEEDBACK_ID_MAX - DJI_FEEDBACK_ID_MIN + 1U];
 } DJI_CAN_Data_t;
 
-static DJI_CAN_Data_t can1_motor_data;                          //CAN1发送缓存和反馈映射
-static DJI_CAN_Data_t can2_motor_data;                          //CAN2发送缓存和反馈映射
-static DJI_CAN_Data_t can3_motor_data;                          //CAN3发送缓存和反馈映射
+static DJI_CAN_Data_t motor_data[BSP_CAN_BUS_COUNT];
+static bool cycle_active;
 
 /*-----------------------------------------------------根据电机型号和ID选择CAN报文参数-----------------------------------------------------*/
 static void DJI_Motor_Get_Protocol(const DJI_Motor_t *motor, DJI_Motor_Protocol_t *protocol)
@@ -79,12 +100,12 @@ static void DJI_Motor_Get_Protocol(const DJI_Motor_t *motor, DJI_Motor_Protocol_
 
         if (motor->motor_id <= 4U)
         {
-            protocol->send_id   = DJI_SEND_ID_200;
+            protocol->group     = DJI_GROUP_200;
             protocol->send_slot = motor->motor_id - 1U;
         }
         else
         {
-            protocol->send_id   = DJI_SEND_ID_1FF;
+            protocol->group     = DJI_GROUP_1FF;
             protocol->send_slot = motor->motor_id - 5U;
         }
 
@@ -96,12 +117,12 @@ static void DJI_Motor_Get_Protocol(const DJI_Motor_t *motor, DJI_Motor_Protocol_
 
         if (motor->motor_id <= 4U)
         {
-            protocol->send_id   = DJI_SEND_ID_1FF;
+            protocol->group     = DJI_GROUP_1FF;
             protocol->send_slot = motor->motor_id - 1U;
         }
         else
         {
-            protocol->send_id   = DJI_SEND_ID_2FF;
+            protocol->group     = DJI_GROUP_2FF;
             protocol->send_slot = motor->motor_id - 5U;
         }
 
@@ -140,7 +161,7 @@ static int16_t DJI_Motor_Control_Calc(DJI_Motor_t *motor, DJI_Control_Mode_e con
 }
 
 /*--------------------------------------------------------------发送一组电机数据--------------------------------------------------------------*/
-static void DJI_CAN_Send_Frame(BSP_CAN_Bus_e can_bus, uint32_t send_id, const int16_t output[4])
+static BSP_CAN_Status_e DJI_CAN_Send_Frame(BSP_CAN_Bus_e can_bus, uint32_t send_id, const int16_t output[4])
 {
     BSP_CAN_Frame_t motor_tx_message = {0};
 
@@ -155,50 +176,89 @@ static void DJI_CAN_Send_Frame(BSP_CAN_Bus_e can_bus, uint32_t send_id, const in
         motor_tx_message.data[slot * 2U + 1U] = (uint8_t)value;
     }
 
-    (void)BSP_CAN_Send(can_bus, &motor_tx_message);
+    return BSP_CAN_Send(can_bus, &motor_tx_message);
 }
 
 /*-----------------------------------------------------------通用电机控制发送逻辑-----------------------------------------------------------*/
-static void DJI_CAN_Send_Motor(BSP_CAN_Bus_e can_bus, DJI_CAN_Data_t *can_data, DJI_Motor_t *motor, DJI_Control_Mode_e control_mode)
+void DJI_CAN_Send_Motor(BSP_CAN_Bus_e can_bus, DJI_Motor_t *motor, DJI_Control_Mode_e control_mode)
 {
+    if (((unsigned int)can_bus >= BSP_CAN_BUS_COUNT) || (motor == NULL))
+    {
+        return;
+    }
+
     DJI_Motor_Protocol_t protocol;
-    int16_t *send_buffer;
+    DJI_CAN_Data_t *can_data = &motor_data[can_bus];
 
     DJI_Motor_Get_Protocol(motor, &protocol);
+    DJI_Send_Frame_t *frame = &can_data->frames[protocol.group];
 
-    if (protocol.send_id == DJI_SEND_ID_200)
+    if (cycle_active && !frame->pending)
     {
-        send_buffer = can_data->send_200;
+        /* 同组未更新的电机输出置零，避免带上上一周期的电流。 */
+        memset(frame->output, 0, sizeof(frame->output));
     }
-    else if (protocol.send_id == DJI_SEND_ID_1FF)
+    frame->output[protocol.send_slot] = DJI_Motor_Control_Calc(motor, control_mode, protocol.output_max);
+    can_data->feedback_map[protocol.feedback_id - DJI_FEEDBACK_ID_MIN] = motor;
+
+    if (cycle_active)
     {
-        send_buffer = can_data->send_1ff;
+        frame->pending = true;
     }
     else
     {
-        send_buffer = can_data->send_2ff;
+        /* 初始化和独立调试仍可立即发送，包括建立反馈映射的零输出帧。 */
+        (void)DJI_CAN_Send_Frame(can_bus, send_ids[protocol.group], frame->output);
     }
+}
 
-    send_buffer[protocol.send_slot] = DJI_Motor_Control_Calc(motor, control_mode, protocol.output_max);
-    can_data->feedback_map[protocol.feedback_id - DJI_FEEDBACK_ID_MIN] = motor;
+/*---------------------------------------------------------------周期发送---------------------------------------------------------------*/
+void DJI_Motor_BeginCycle(void)
+{
+    cycle_active = true;
+}
 
-    DJI_CAN_Send_Frame(can_bus, protocol.send_id, send_buffer);
+BSP_CAN_Status_e DJI_Motor_EndCycle(void)
+{
+    BSP_CAN_Status_e result = BSP_CAN_OK;
+
+    for (uint8_t bus = 0U; bus < BSP_CAN_BUS_COUNT; bus++)
+    {
+        for (uint8_t group = 0U; group < DJI_GROUP_COUNT; group++)
+        {
+            DJI_Send_Frame_t *frame = &motor_data[bus].frames[group];
+            if (!frame->pending)
+            {
+                continue;
+            }
+
+            /* 不阻塞其他组，也不在下一周期补发过时的指令。 */
+            BSP_CAN_Status_e status = DJI_CAN_Send_Frame((BSP_CAN_Bus_e)bus, send_ids[group], frame->output);
+            *frame = (DJI_Send_Frame_t){0};
+            if ((status != BSP_CAN_OK) && (result == BSP_CAN_OK))
+            {
+                result = status;
+            }
+        }
+    }
+    cycle_active = false;
+    return result;
 }
 
 /*---------------------------------------------------------------上层发送接口---------------------------------------------------------------*/
 void CAN1_Send_DJI_Motor(DJI_Motor_t *motor, DJI_Control_Mode_e control_mode)
 {
-    DJI_CAN_Send_Motor(BSP_CAN_BUS_1, &can1_motor_data, motor, control_mode);
+    DJI_CAN_Send_Motor(BSP_CAN_BUS_1, motor, control_mode);
 }
 
 void CAN2_Send_DJI_Motor(DJI_Motor_t *motor, DJI_Control_Mode_e control_mode)
 {
-    DJI_CAN_Send_Motor(BSP_CAN_BUS_2, &can2_motor_data, motor, control_mode);
+    DJI_CAN_Send_Motor(BSP_CAN_BUS_2, motor, control_mode);
 }
 
 void CAN3_Send_DJI_Motor(DJI_Motor_t *motor, DJI_Control_Mode_e control_mode)
 {
-    DJI_CAN_Send_Motor(BSP_CAN_BUS_3, &can3_motor_data, motor, control_mode);
+    DJI_CAN_Send_Motor(BSP_CAN_BUS_3, motor, control_mode);
 }
 
 /*-----------------------------------------------------------更新电机累计机械角度-----------------------------------------------------------*/
@@ -260,22 +320,11 @@ static void DJI_Motor_CAN_RxCallback(BSP_CAN_Bus_e can_bus, const BSP_CAN_Frame_
         return;
     }
 
-    if (can_bus == BSP_CAN_BUS_1)
-    {
-        can_data = &can1_motor_data;
-    }
-    else if (can_bus == BSP_CAN_BUS_2)
-    {
-        can_data = &can2_motor_data;
-    }
-    else if (can_bus == BSP_CAN_BUS_3)
-    {
-        can_data = &can3_motor_data;
-    }
-    else
+    if ((unsigned int)can_bus >= BSP_CAN_BUS_COUNT)
     {
         return;
     }
+    can_data = &motor_data[can_bus];
 
     if ((receive_message->id < DJI_FEEDBACK_ID_MIN) || (receive_message->id > DJI_FEEDBACK_ID_MAX))
     {
@@ -291,10 +340,14 @@ static void DJI_Motor_CAN_RxCallback(BSP_CAN_Bus_e can_bus, const BSP_CAN_Frame_
 }
 
 /*---------------------------------------------------------------DJI电机初始化---------------------------------------------------------------*/
+BSP_CAN_Status_e DJI_Motor_InitBus(BSP_CAN_Bus_e bus)
+{
+    return BSP_CAN_RegisterRxCallback(bus, DJI_Motor_CAN_RxCallback);
+}
+
 void DJI_Motor_Init(void)
 {
-    /*三路CAN共用同一个DJI反馈解析函数，由BSP根据实际接收总线传入can_bus*/
-    (void)BSP_CAN_RegisterRxCallback(BSP_CAN_BUS_1, DJI_Motor_CAN_RxCallback);
-    (void)BSP_CAN_RegisterRxCallback(BSP_CAN_BUS_2, DJI_Motor_CAN_RxCallback);
-    (void)BSP_CAN_RegisterRxCallback(BSP_CAN_BUS_3, DJI_Motor_CAN_RxCallback);
+    (void)DJI_Motor_InitBus(BSP_CAN_BUS_1);
+    (void)DJI_Motor_InitBus(BSP_CAN_BUS_2);
+    (void)DJI_Motor_InitBus(BSP_CAN_BUS_3);
 }

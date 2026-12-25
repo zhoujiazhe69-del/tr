@@ -3,26 +3,11 @@
 #include <math.h>
 #include <string.h>
 
+#include "arm_dm.h"
 #include "bsp_time.h"
 #include "dji_motor.h"
 #include "dm_motor.h"
 #include "main.h"
-
-static void sky_dji_send(BSP_CAN_Bus_e bus, DJI_Motor_t *motor, DJI_Control_Mode_e mode)
-{
-    if (bus == BSP_CAN_BUS_1)
-    {
-        CAN1_Send_DJI_Motor(motor, mode);
-    }
-    else if (bus == BSP_CAN_BUS_2)
-    {
-        CAN2_Send_DJI_Motor(motor, mode);
-    }
-    else if (bus == BSP_CAN_BUS_3)
-    {
-        CAN3_Send_DJI_Motor(motor, mode);
-    }
-}
 
 /* ---------------- 天空 M2006 夹爪 ---------------- */
 typedef struct
@@ -76,7 +61,7 @@ void sky_grip_init(void)
     sky_grip_state = SKY_GRIP_IDLE;
     claw_pid_init();
     sky_motor->target_speed = 0;
-    sky_dji_send(SKY_CAN, sky_motor, ZERO_OUTPUT);
+    DJI_CAN_Send_Motor(SKY_CAN, sky_motor, ZERO_OUTPUT);
 }
 
 /* 在临界区读取同一帧的位置和电流。 */
@@ -163,14 +148,14 @@ static bool claw_close(float rpm)
     {
         sky_grip_state = SKY_GRIP_HOME_FAULT;
         sky_motor->target_speed = 0;
-        sky_dji_send(SKY_CAN, sky_motor, ZERO_OUTPUT);
+        DJI_CAN_Send_Motor(SKY_CAN, sky_motor, ZERO_OUTPUT);
         return false;
     }
 
     const bool gripped = (claw_phase == CLAW_GRIPPED);
     sky_grip_state = gripped ? SKY_GRIP_HOLDING : SKY_GRIP_HOMING;
     sky_motor->target_speed = (int16_t)(rpm * SKY_RATIO);
-    sky_dji_send(SKY_CAN, sky_motor, SPEED_CONTROL);
+    DJI_CAN_Send_Motor(SKY_CAN, sky_motor, SPEED_CONTROL);
     return gripped;
 }
 
@@ -205,7 +190,7 @@ bool sky_grip_confirm_zero(void)
                 claw_phase = CLAW_IDLE;
                 sky_grip_state = SKY_GRIP_HOME_HOLD;
                 sky_motor->target_speed = 0;
-                sky_dji_send(SKY_CAN, sky_motor, ZERO_OUTPUT);
+                DJI_CAN_Send_Motor(SKY_CAN, sky_motor, ZERO_OUTPUT);
                 return true;
             }
         }
@@ -221,7 +206,7 @@ bool sky_grip_confirm_zero(void)
 
     sky_grip_state = SKY_GRIP_OPENING;
     sky_motor->target_speed = (int16_t)(SKY_ZERO_RPM * SKY_RATIO);
-    sky_dji_send(SKY_CAN, sky_motor, SPEED_CONTROL);
+    DJI_CAN_Send_Motor(SKY_CAN, sky_motor, SPEED_CONTROL);
     return false;
 }
 
@@ -244,7 +229,7 @@ void sky_grip(float speed)
 
     if (claw_phase == CLAW_TRAVEL_LIMIT)
     {
-        sky_dji_send(SKY_CAN, sky_motor, ZERO_OUTPUT);
+        DJI_CAN_Send_Motor(SKY_CAN, sky_motor, ZERO_OUTPUT);
         return;
     }
 
@@ -264,7 +249,7 @@ void sky_grip(float speed)
         }
         sky_grip_state = SKY_GRIP_IDLE;
         sky_motor->target_speed = 0;
-        sky_dji_send(SKY_CAN, sky_motor, ZERO_OUTPUT);
+        DJI_CAN_Send_Motor(SKY_CAN, sky_motor, ZERO_OUTPUT);
         return;
     }
 
@@ -280,24 +265,40 @@ void sky_grip(float speed)
 }
 
 /* ---------------- 天空达妙旋转 ---------------- */
-#define SKY_ARM_DM_INIT_RAD     3.1741f         // 达妙输出轴初始角度，rad
-#define SKY_ARM_DM_TARGET_RAD   1.618f          // 达妙输出轴转出目标位置，rad
+#define SKY_ARM_DM_APPROACH_GAIN 6.0f          // 末段速度给定与实际剩余角度之比，1/s
+#define SKY_ARM_DM_FEEDBACK_MS  100U            // 超时后清除位置和重力给定
+
+typedef enum
+{
+    SKY_DM_HOLD,
+    SKY_DM_FORWARD,
+    SKY_DM_BACK
+} Sky_Dm_Request_e;
 
 static BSP_CAN_Bus_e dm_bus;
 static uint32_t dm_id;
 static float dm_speed_limit = SKY_ARM_DM_MAX_RAD_S;
+static float dm_kp = SKY_ARM_DM_MIT_KP;
+static float dm_kd = SKY_ARM_DM_MIT_KD;
 static float dm_pos_sample = NAN;
-static float dm_hold_rad = NAN;
-static bool dm_hold_forward;
+static float dm_ref_rad = NAN;
+static uint32_t dm_ref_ms;
+static Sky_Dm_Request_e dm_request;
 static bool dm_pos_ready;
+static bool sky_dm_managed;
 
 void sky_dm_bind_enabled(BSP_CAN_Bus_e bus, uint32_t id)
 {
+    sky_dm_managed = false;
     dm_bus = bus;
-    dm_id = id;
+    dm_id = 0U;
     dm_pos_sample = NAN;
-    dm_hold_rad = NAN;
-    dm_pos_ready = (id != 0U);
+    dm_ref_rad = NAN;
+    dm_pos_ready = false;
+    if ((id != 0U) && (DM_Motor_Set_Config(bus, id, DM_Motor_Get_Config(DM4310_ID)) == BSP_CAN_OK))
+    {
+        dm_id = id;
+    }
 }
 
 void sky_dm_update_position(float position_rad)
@@ -330,39 +331,46 @@ void sky_dm_set_speed_limit(float speed_rad_s)
     }
 }
 
+void sky_dm_set_mit_gains(float kp, float kd)
+{
+    if (isfinite(kp) && (kp >= 0.0f) && (kp <= 500.0f) &&
+        isfinite(kd) && (kd > 0.0f) && (kd <= 5.0f))
+    {
+        dm_kp = kp;
+        dm_kd = kd;
+    }
+}
+
+float sky_dm_reference_rad(void)
+{
+    return dm_ref_rad;
+}
+
+static Arm_Dm_t sky_dm = {
+    .bus = SKY_ARM_DM_CAN, .id = SKY_ARM_DM_ID, .set_protection = sky_dm_write_overcurrent
+};
+
 static void dm_init(void)
 {
     sky_dm_bind_enabled(SKY_ARM_DM_CAN, 0U);
-    if (SKY_ARM_DM_ID == 0U)
-    {
-        return;
-    }
+    sky_dm_managed = true;
+    sky_dm.range = DM_Motor_Get_Config(DM4310_ID);
+    (void)arm_dm_init(&sky_dm);
+    dm_id = SKY_ARM_DM_ID;
+}
 
-    if (DM_Set_Mode(SKY_ARM_DM_CAN, SKY_ARM_DM_ID, DM_Mode_Pos_Speed) != BSP_CAN_OK)
-    {
-        return;
-    }
-    BSP_DelayMs(5U);
+static bool sky_dm_configured(void)
+{
+    return (dm_id != 0U) && (!sky_dm_managed || arm_dm_prepare(&sky_dm));
+}
 
-    if (DM_Stop(SKY_ARM_DM_CAN, DM_Mode_Pos_Speed, SKY_ARM_DM_ID) != BSP_CAN_OK)
+void sky_dm_standby(void)
+{
+    dm_ref_rad = NAN;
+    dm_pos_ready = false;
+    if (sky_dm_managed)
     {
-        return;
-    }
-    BSP_DelayMs(5U);
-
-    if (sky_dm_write_overcurrent(SKY_ARM_DM_CAN, SKY_ARM_DM_ID) != BSP_CAN_OK)
-    {
-        return;
-    }
-    BSP_DelayMs(5U);
-
-    CAN_Motor_DM_Pos_Speed(SKY_ARM_DM_CAN, SKY_ARM_DM_ID, SKY_ARM_DM_INIT_RAD, sky_dm_get_speed_limit());
-    BSP_DelayMs(5U);
-    if (DM_Start(SKY_ARM_DM_CAN, DM_Mode_Pos_Speed, SKY_ARM_DM_ID) == BSP_CAN_OK)
-    {
-        dm_id = SKY_ARM_DM_ID;
-        BSP_DelayMs(5U);
-        dm_turnback();
+        arm_dm_standby(&sky_dm);
     }
 }
 
@@ -376,7 +384,8 @@ static float dm_read_pos(void)
     }
 
     DM_Motor_msg feedback;
-    if (DM_Motor_Get_Feedback(dm_bus, dm_id, &feedback))
+    if (DM_Motor_Get_Feedback(dm_bus, dm_id, &feedback) && (feedback.ERR == 1U) &&
+        (BSP_GetTickMs() - feedback.rx_ms < SKY_ARM_DM_FEEDBACK_MS))
     {
         return feedback.position_rad;
     }
@@ -400,53 +409,93 @@ bool dm_init_angle(void)
 
 float sky_dm_target_rad(bool forward)
 {
-    return forward ? SKY_ARM_DM_TARGET_RAD : SKY_ARM_DM_INIT_RAD;
+    return forward ? SKY_ARM_DM_UPRIGHT_RAD : SKY_ARM_DM_HORIZONTAL_RAD;
 }
 
-static void dm_turn(bool forward)
+static void dm_control(Sky_Dm_Request_e request)
 {
-    if (dm_id == 0U)
+    if (!sky_dm_configured())
     {
         return;
     }
 
     const float pos = dm_read_pos();
-    const bool has_pos = isfinite(pos);
-    dm_pos_ready = dm_pos_ready || has_pos;
-    const bool turn_out = dm_pos_ready && forward;
-    float target = sky_dm_target_rad(turn_out);
-    if (has_pos && (fabsf(pos - target) <= SKY_ARM_DM_DEADBAND_RAD))
+    if (!isfinite(pos))
     {
-        if (!isfinite(dm_hold_rad) || (dm_hold_forward != turn_out))
+        dm_ref_rad = NAN;
+        dm_pos_ready = false;
+        if (sky_dm_managed)
         {
-            /* 进入死区时只记一次位置，避免目标跟着反馈漂移。 */
-            dm_hold_rad = pos;
-            dm_hold_forward = turn_out;
+            arm_dm_standby(&sky_dm);
         }
-        target = dm_hold_rad;
+        else
+        {
+            (void)CAN_Motor_DM_MIT(dm_bus, dm_id, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f);
+        }
+        return;
     }
-    else
+
+    const uint32_t now = BSP_GetTickMs();
+    dm_pos_ready = true;
+    if (!isfinite(dm_ref_rad) || (dm_request != request))
     {
-        dm_hold_rad = NAN;
+        dm_ref_rad = pos;
+        dm_ref_ms = now;
+        dm_request = request;
     }
-    CAN_Motor_DM_Pos_Speed(dm_bus, dm_id, target, sky_dm_get_speed_limit());
+
+    float reference = dm_ref_rad;
+    float speed = 0.0f;
+    if (request != SKY_DM_HOLD)
+    {
+        const float target = sky_dm_target_rad(request == SKY_DM_FORWARD);
+        const float remaining = target - reference;
+        const float speed_limit = sky_dm_get_speed_limit();
+        const float step = speed_limit * (float)(now - dm_ref_ms) * 0.001f;
+        reference = (fabsf(remaining) <= step) ? target : reference + copysignf(step, remaining);
+        /* 限制给定领先反馈的幅度，接近终点时仍跟踪实际目标。 */
+        reference = fmaxf(pos - SKY_ARM_DM_MAX_ERROR_RAD,
+                          fminf(pos + SKY_ARM_DM_MAX_ERROR_RAD, reference));
+        if (reference != target)
+        {
+            /* 用实际剩余角度收低速度给定，减小端点附近的冲击。 */
+            speed = fmaxf(-speed_limit, fminf(speed_limit, SKY_ARM_DM_APPROACH_GAIN * (target - pos)));
+        }
+    }
+
+    /* 上抬、下放和保持都按反馈角度补偿，行程外沿用端点力矩。 */
+    const float gravity_pos = fmaxf(SKY_ARM_DM_HORIZONTAL_RAD, fminf(pos, SKY_ARM_DM_UPRIGHT_RAD));
+    const float gravity = SKY_ARM_DM_GRAVITY_OFFSET_NM +
+                          SKY_ARM_DM_GRAVITY_AMPLITUDE_NM * cosf(gravity_pos - SKY_ARM_DM_HORIZONTAL_RAD);
+    if (CAN_Motor_DM_MIT(dm_bus, dm_id, reference, speed, dm_kp, dm_kd, gravity) == BSP_CAN_OK)
+    {
+        dm_ref_rad = reference;
+        dm_ref_ms = now;
+    }
+}
+
+void sky_dm_hold_position(void)
+{
+    dm_control(SKY_DM_HOLD);
 }
 
 void dm_trun(void)
 {
-    dm_turn(true);
+    dm_control(SKY_DM_FORWARD);
 }
 
 void dm_turnback(void)
 {
-    dm_turn(false);
+    dm_control(SKY_DM_BACK);
 }
 
 /* ---------------- 天空 M3508 翻转 ---------------- */
-#define SKY_ARM_M3508_MAX_RPM   10.0f           // 翻转调试的输出轴速度上限，rpm
+#define SKY_ARM_M3508_MAX_RPM   30.0f           // 翻转调试的输出轴速度上限，rpm
 
 static DJI_Motor_t *flip_motor;
-static bool flip_target_set;
+static bool flip_origin_set;
+static int32_t flip_origin_ecd;
+static uint32_t flip_steps;
 static int flip_dir;
 
 bool sky_flip_init(uint32_t id, int direction)
@@ -457,7 +506,9 @@ bool sky_flip_init(uint32_t id, int direction)
         &motor_3508.ID5, &motor_3508.ID6, &motor_3508.ID7, &motor_3508.ID8
     };
     flip_motor = NULL;
-    flip_target_set = false;
+    flip_origin_set = false;
+    flip_origin_ecd = 0;
+    flip_steps = 0U;
     if ((id < 1U) || (id > 8U) || (id == SKY_ID) ||
         ((direction != -1) && (direction != 1)))
     {
@@ -472,79 +523,101 @@ bool sky_flip_init(uint32_t id, int direction)
     return true;
 }
 
-void m3508_turn(void)
+void sky_flip_run(bool advance)
 {
     if (flip_motor == NULL)
     {
         return;
     }
 
-    if (!flip_target_set)
+    /* 每个按键沿增加一个输出轴四分之一圈，等待首帧期间也记住按键。 */
+    const int32_t step = flip_dir * (int32_t)(2048.0f * SKY_ARM_M3508_RATIO + 0.5f);
+    if (advance)
+    {
+        const int64_t next = flip_origin_ecd + ((int64_t)flip_steps + 1) * step;
+        if ((next >= INT32_MIN) && (next <= INT32_MAX))
+        {
+            flip_steps++;
+        }
+    }
+    if (flip_steps == 0U)
+    {
+        return;
+    }
+
+    if (!flip_origin_set)
     {
         uint32_t mask = __get_PRIMASK();
         __disable_irq();
-        bool received = flip_motor->first_receive != 0U;
-        int32_t ecd = flip_motor->total_ecd;
+        const bool received = flip_motor->first_receive != 0U;
+        const int32_t ecd = flip_motor->total_ecd;
         __set_PRIMASK(mask);
         if (!received)
         {
-            /* 先以零输出建立反馈映射，收到反馈后再建立翻转目标。 */
-            sky_dji_send(SKY_ARM_M3508_CAN, flip_motor, ZERO_OUTPUT);
+            DJI_CAN_Send_Motor(SKY_ARM_M3508_CAN, flip_motor, ZERO_OUTPUT);
             return;
         }
-
-        /* 输出轴转 90°，按减速比换算为转子编码值。 */
-        int32_t turn_ecd = (int32_t)((8192.0f / 4.0f) * SKY_ARM_M3508_RATIO + 0.5f);
-        int64_t target = (int64_t)ecd + turn_ecd * flip_dir;
-        if ((target < INT32_MIN) || (target > INT32_MAX))
-        {
-            return;
-        }
-        flip_motor->target_ecd = (int32_t)target;
-        flip_target_set = true;
+        flip_origin_ecd = ecd;
+        flip_origin_set = true;
     }
 
-    sky_dji_send(SKY_ARM_M3508_CAN, flip_motor, ANGLE_CONTROL);
+    const int64_t target = flip_origin_ecd + (int64_t)flip_steps * step;
+    if ((target < INT32_MIN) || (target > INT32_MAX))
+    {
+        DJI_CAN_Send_Motor(SKY_ARM_M3508_CAN, flip_motor, ZERO_OUTPUT);
+        return;
+    }
+    flip_motor->target_ecd = (int32_t)target;
+    DJI_CAN_Send_Motor(SKY_ARM_M3508_CAN, flip_motor, ANGLE_CONTROL);
 }
 
-/* ---------------- 大地 DM4340 夹爪 ---------------- */
+void m3508_turn(void)
+{
+    sky_flip_run(flip_steps == 0U);
+}
+
+/* ---------------- 大地 DM4340P 夹爪 ---------------- */
 static bool ground_on;
-static bool ground_position_mode;             // 到达夹取区后，持续发送位置目标
-static bool ground_hold;
+static float ground_ref_rad;
+static uint32_t ground_ref_ms;
+static Ground_Grip_State_e ground_over_torque_fault;
+static uint32_t ground_over_torque_since_ms;
+static uint32_t ground_over_torque_rx_ms;
 
 Ground_Grip_State_e ground_grip_state;
 BSP_CAN_Status_e ground_grip_can_status;
 
+static void ground_neutral(void)
+{
+    ground_over_torque_fault = GROUND_GRIP_IDLE;
+    ground_grip_can_status = CAN_Motor_DM_MIT(GROUND_CAN, GROUND_ID, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f);
+}
+
+static Arm_Dm_t ground_dm = {.bus = GROUND_CAN, .id = GROUND_ID};
+
 BSP_CAN_Status_e ground_init(void)
 {
-    ground_on = false;
-    ground_position_mode = false;
-    ground_hold = false;
     ground_grip_state = GROUND_GRIP_IDLE;
+    ground_over_torque_fault = GROUND_GRIP_IDLE;
+    ground_grip_can_status = arm_dm_init(&ground_dm);
+    ground_on = true;  // 配置失败由周期函数续发，显式停机才清除此标志。
+    return ground_grip_can_status;
+}
 
-    ground_grip_can_status = DM_Stop(GROUND_CAN, DM_Mode_MIT, GROUND_ID);
-    if (ground_grip_can_status != BSP_CAN_OK)
+void ground_dm_standby(void)
+{
+    ground_over_torque_fault = GROUND_GRIP_IDLE;
+    arm_dm_standby(&ground_dm);
+    ground_grip_can_status = ground_dm.status;
+}
+
+BSP_CAN_Status_e ground_dm_pause(void)
+{
+    ground_neutral();
+    if (ground_grip_can_status == BSP_CAN_OK)
     {
-        return ground_grip_can_status;
+        ground_grip_state = GROUND_GRIP_IDLE;
     }
-    BSP_DelayMs(5U);
-
-    ground_grip_can_status = DM_Set_Mode(GROUND_CAN, GROUND_ID, DM_Mode_MIT);
-    if (ground_grip_can_status != BSP_CAN_OK)
-    {
-        return ground_grip_can_status;
-    }
-    BSP_DelayMs(5U);
-
-    ground_grip_can_status = CAN_Motor_DM_MIT(GROUND_CAN, GROUND_ID, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f);
-    if (ground_grip_can_status != BSP_CAN_OK)
-    {
-        return ground_grip_can_status;
-    }
-    BSP_DelayMs(5U);
-
-    ground_grip_can_status = DM_Start(GROUND_CAN, DM_Mode_MIT, GROUND_ID);
-    ground_on = (ground_grip_can_status == BSP_CAN_OK);
     return ground_grip_can_status;
 }
 
@@ -556,44 +629,238 @@ bool grip_torque_check(float torque, float limit)
 /* 停止后先重新使能，下一周期再发送动作目标。 */
 static bool ground_ready(void)
 {
+    if (!arm_dm_prepare(&ground_dm))
+    {
+        ground_grip_can_status = ground_dm.status;
+        return false;
+    }
     if (ground_on)
     {
         return true;
     }
 
     ground_grip_state = GROUND_GRIP_STARTING;
+    ground_neutral();
+    if (ground_grip_can_status != BSP_CAN_OK)
+    {
+        return false;
+    }
     ground_grip_can_status = DM_Start(GROUND_CAN, DM_Mode_MIT, GROUND_ID);
     ground_on = (ground_grip_can_status == BSP_CAN_OK);
     return false;
 }
 
-void ground_release(void)
+static bool ground_closing(void)
 {
-    ground_position_mode = false;
-    ground_hold = false;
-    if (!ground_ready())
+    return (ground_grip_state == GROUND_GRIP_APPROACH) ||
+           (ground_grip_state == GROUND_GRIP_HOLDING);
+}
+
+static bool ground_read_feedback(DM_Motor_msg *feedback)
+{
+    if (!DM_Motor_Get_Feedback(GROUND_CAN, GROUND_ID, feedback) || (feedback->ERR != 1U))
+    {
+        return false;
+    }
+    if (BSP_GetTickMs() - feedback->rx_ms >= GROUND_FEEDBACK_MS)
+    {
+        return false;
+    }
+
+    return isfinite(feedback->position_rad) && isfinite(feedback->speed_rad_s) &&
+           isfinite(feedback->torque_nm);
+}
+
+bool ground_grip_holding(void)
+{
+    DM_Motor_msg feedback;
+    return (ground_grip_state == GROUND_GRIP_HOLDING) &&
+           (ground_grip_can_status == BSP_CAN_OK) && ground_read_feedback(&feedback);
+}
+
+/* 持续过扭矩锁定当前方向。反馈暂时不可用时暂停，恢复后从当前位置继续。 */
+static bool ground_check_feedback(DM_Motor_msg *feedback, Ground_Grip_State_e fault, uint32_t confirm_ms)
+{
+    if (ground_grip_state == fault)
+    {
+        ground_neutral();
+        return false;
+    }
+
+    if (!ground_read_feedback(feedback))
+    {
+        if ((ground_grip_state != GROUND_GRIP_CLOSE_FAULT) &&
+            (ground_grip_state != GROUND_GRIP_OPEN_FAULT))
+        {
+            ground_grip_state = GROUND_GRIP_STARTING;
+        }
+        ground_dm_standby();
+        return false;
+    }
+
+    if (!grip_torque_check(feedback->torque_nm, GROUND_TRIP_NM))
+    {
+        ground_over_torque_fault = GROUND_GRIP_IDLE;
+        return true;
+    }
+
+    /* 按反馈接收时间累计。换向、反馈间隔过长时重新计时。 */
+    const uint32_t rx_ms = feedback->rx_ms;
+    if ((ground_over_torque_fault != fault) ||
+        (rx_ms - ground_over_torque_rx_ms >= GROUND_FEEDBACK_MS))
+    {
+        ground_over_torque_fault = fault;
+        ground_over_torque_since_ms = rx_ms;
+    }
+    ground_over_torque_rx_ms = rx_ms;
+    if (rx_ms - ground_over_torque_since_ms < confirm_ms)
+    {
+        return true;
+    }
+
+    ground_grip_state = fault;
+    ground_neutral();
+    return false;
+}
+
+static BSP_CAN_Status_e gripper_dm_step(BSP_CAN_Bus_e bus, uint32_t id, const DM_Motor_msg *feedback,
+                                       float target, float speed, float max_speed,
+                                       uint32_t elapsed_ms, float *reference)
+{
+    if ((feedback == NULL) || (reference == NULL) || !isfinite(*reference) ||
+        !isfinite(target) || !isfinite(speed) ||
+        !isfinite(feedback->position_rad) || !isfinite(feedback->speed_rad_s))
+    {
+        return BSP_CAN_INVALID_ARGUMENT;
+    }
+
+    const float pos = feedback->position_rad;
+    const float vel = feedback->speed_rad_s;
+    const float limit = fminf(fabsf(speed), max_speed);
+    const float step = limit * (float)elapsed_ms * 0.001f;
+    const float remaining = target - *reference;
+
+    /* 剩余行程不足一步或反馈已越过目标时，直接给目标位置和零速度。 */
+    const bool at_end = (fabsf(remaining) <= step) || (remaining * (target - pos) <= 0.0f);
+    float next = at_end ? target : *reference + copysignf(step, remaining);
+    float velocity = at_end ? 0.0f : copysignf(limit, remaining);
+
+    /* 固定增益，限制给定与反馈的差值，避免堵转时继续累积位置差。
+     * DM4340P 量程下，位置、速度截断和零前馈编码合计误差小于 0.06 N·m。 */
+    const float budget = GROUND_CMD_LIMIT_NM - 0.06f;
+    const float torque = GROUND_KP * fabsf(next - pos) + GROUND_MIT_KD * fabsf(velocity - vel);
+    if (torque > budget)
+    {
+        const float scale = budget / torque;
+        next = pos + (next - pos) * scale;
+        velocity = vel + (velocity - vel) * scale;
+    }
+
+    /* 被外力推至超速时，不跟随反馈发出越限速度。 */
+    if (fabsf(velocity) > max_speed)
+    {
+        velocity = copysignf(max_speed, velocity);
+        next = pos;
+        if (GROUND_MIT_KD * fabsf(velocity - vel) > budget)
+        {
+            return CAN_Motor_DM_MIT(bus, id, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f);
+        }
+    }
+
+    const BSP_CAN_Status_e result = CAN_Motor_DM_MIT(bus, id, next, velocity, GROUND_KP, GROUND_MIT_KD, 0.0f);
+    if (result == BSP_CAN_OK)
+    {
+        *reference = next;
+    }
+    return result;
+}
+
+BSP_CAN_Status_e ground_dm_step(BSP_CAN_Bus_e bus, uint32_t id, const DM_Motor_msg *feedback,
+                                float target, float speed, uint32_t elapsed_ms, float *reference)
+{
+    return gripper_dm_step(bus, id, feedback, target, speed, GROUND_MAX_SPEED, elapsed_ms, reference);
+}
+
+static void ground_move(const DM_Motor_msg *feedback, float target, float speed, float max_speed, bool opening)
+{
+    const uint32_t now = BSP_GetTickMs();
+    const bool same_action = opening ? (ground_grip_state == GROUND_GRIP_OPENING) : ground_closing();
+
+    /* 开合换向或控制中断后，从实际位置重新规划。 */
+    if (!same_action || (now - ground_ref_ms >= GROUND_FEEDBACK_MS))
+    {
+        ground_ref_rad = feedback->position_rad;
+        ground_ref_ms = now;
+    }
+
+    ground_grip_can_status = gripper_dm_step(GROUND_CAN, GROUND_ID, feedback, target, speed, max_speed,
+                                            now - ground_ref_ms, &ground_ref_rad);
+    ground_ref_ms = now;
+    if (ground_grip_can_status != BSP_CAN_OK)
     {
         return;
     }
 
-    ground_grip_state = GROUND_GRIP_OPENING;
-    ground_grip_can_status = CAN_Motor_DM_MIT(GROUND_CAN, GROUND_ID, GROUND_ZERO, 0.0f,
-                                            GROUND_KP, GROUND_KD, 0.0f);
+    if (opening)
+    {
+        ground_grip_state = GROUND_GRIP_OPENING;
+    }
+    else if (ground_ref_rad == target)
+    {
+        ground_grip_state = GROUND_GRIP_HOLDING;
+    }
+    else
+    {
+        ground_grip_state = GROUND_GRIP_APPROACH;
+    }
+}
+
+void ground_release(void)
+{
+    DM_Motor_msg feedback;
+    if (ground_ready() && ground_check_feedback(&feedback, GROUND_GRIP_OPEN_FAULT, GROUND_TRIP_CONFIRM_MS))
+    {
+        ground_move(&feedback, GROUND_ZERO, GROUND_MAX_SPEED, GROUND_MAX_SPEED, true);
+    }
+}
+
+bool ball_grip(bool close)
+{
+    const DM_MIT_Config_t *config = DM_Motor_Get_Config(GROUND_ID);
+    /* 球模式单独标定开合角度，0 rad 也可以是有效位置。 */
+    if ((config == NULL) || !isfinite(BALL_OPEN_RAD) || !isfinite(BALL_GRIP_RAD))
+    {
+        return false;
+    }
+    if ((BALL_OPEN_RAD == BALL_GRIP_RAD) ||
+        (fabsf(BALL_OPEN_RAD) > config->p_max) || (fabsf(BALL_GRIP_RAD) > config->p_max))
+    {
+        return false;
+    }
+
+    DM_Motor_msg feedback;
+    const Ground_Grip_State_e fault = close ? GROUND_GRIP_CLOSE_FAULT : GROUND_GRIP_OPEN_FAULT;
+    if (ground_ready() && ground_check_feedback(&feedback, fault, BALL_TRIP_CONFIRM_MS))
+    {
+        const float target = close ? BALL_GRIP_RAD : BALL_OPEN_RAD;
+        const float speed = close ? BALL_CLOSE_SPEED_RAD_S : GROUND_MAX_SPEED;
+        ground_move(&feedback, target, speed, speed, !close);
+    }
+    return true;
 }
 
 void ground_grip(float speed)
 {
-    ground_grip_to(speed, GROUND_B);
+    ground_grip_to(speed, (GROUND_DIR > 0) ? GROUND_MAX : GROUND_MIN);
 }
 
 void ground_grip_to(float speed, float angle_rad)
 {
-    if (speed == 0.0f)
+    if (!isfinite(speed) || (speed == 0.0f))
     {
         ground_on = false;
-        ground_position_mode = false;
-        ground_hold = false;
         ground_grip_state = GROUND_GRIP_IDLE;
+        ground_over_torque_fault = GROUND_GRIP_IDLE;
         ground_grip_can_status = DM_Stop(GROUND_CAN, DM_Mode_MIT, GROUND_ID);
         return;
     }
@@ -604,42 +871,20 @@ void ground_grip_to(float speed, float angle_rad)
         return;
     }
 
-    if (!ground_ready())
-    {
-        return;
-    }
-
     DM_Motor_msg feedback;
-    if (!DM_Motor_Get_Feedback(GROUND_CAN, GROUND_ID, &feedback))
+    if (!ground_ready() || !ground_check_feedback(&feedback, GROUND_GRIP_CLOSE_FAULT, GROUND_TRIP_CONFIRM_MS))
     {
         return;
     }
 
-    float pos = feedback.position_rad;
-    float entry = (GROUND_DIR > 0) ? GROUND_MIN : GROUND_MAX;
-    if (pos * GROUND_DIR >= entry * GROUND_DIR)
+    if (!isfinite(angle_rad))
     {
-        ground_position_mode = true;
-    }
-    if (!ground_hold && (pos >= GROUND_MIN) && (pos <= GROUND_MAX))
-    {
-        ground_hold = grip_torque_check(feedback.torque_nm, GROUND_TORQUE);
+        ground_neutral();
+        return;
     }
 
-    float angle = 0.0f;
-    float vel = fminf(speed, GROUND_MAX_SPEED) * GROUND_DIR;
-    float kp = 0.0f;
-    ground_grip_state = GROUND_GRIP_APPROACH;
-    if (ground_position_mode)
-    {
-        angle = ground_hold ? GROUND_A : angle_rad;
-        vel = 0.0f;
-        kp = GROUND_KP;
-        ground_grip_state = ground_hold ? GROUND_GRIP_HOLDING : GROUND_GRIP_POSITION_B;
-    }
-
-    ground_grip_can_status = CAN_Motor_DM_MIT(GROUND_CAN, GROUND_ID, angle, vel,
-                                            kp, GROUND_KD, 0.0f);
+    const float target = fmaxf(GROUND_MIN, fminf(angle_rad, GROUND_MAX));
+    ground_move(&feedback, target, speed, GROUND_MAX_SPEED, false);
 }
 
 /* ---------------- 天空机械臂总初始化 ---------------- */
@@ -649,4 +894,24 @@ void sky_init(void)
     /* 方向留空时按 0 处理，跳过翻转电机。 */
     (void)sky_flip_init(SKY_ARM_M3508_ID, (SKY_ARM_M3508_DIR + 0));
     dm_init();
+}
+
+BSP_CAN_Status_e sky_stop(void)
+{
+    sky_grip(0.0f);
+    if (flip_motor != NULL)
+    {
+        PID_Clear(flip_motor->speed_pid);
+        PID_Clear(flip_motor->angle_pid);
+        DJI_CAN_Send_Motor(SKY_ARM_M3508_CAN, flip_motor, ZERO_OUTPUT);
+    }
+
+    /* 再次进入天空时从新反馈开始保持，避免沿用切换前的轨迹。 */
+    dm_ref_rad = NAN;
+    dm_pos_ready = false;
+    if (dm_id == 0U)
+    {
+        return BSP_CAN_OK;
+    }
+    return CAN_Motor_DM_MIT(dm_bus, dm_id, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f);
 }

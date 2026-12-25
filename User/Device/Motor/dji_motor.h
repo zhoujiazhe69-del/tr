@@ -88,8 +88,20 @@ extern M3508 motor_3508;
 extern M6020 motor_6020;
 
 /*---------------------------------------------------------------DJI电机接口---------------------------------------------------------------*/
+/* 启动 CAN 前注册指定总线的反馈，保留原多总线初始化接口。 */
+BSP_CAN_Status_e DJI_Motor_InitBus(BSP_CAN_Bus_e bus);
 void DJI_Motor_Init(void);
 
+/* 由同一控制循环成对调用，不嵌套。周期内计算并缓存各电机输出，
+ * 周期末每路 CAN 的每个已更新组发送一次，同组未更新槽位置零。周期外仍立即发送。
+ * EndCycle 返回首个发送错误，失败帧不跨周期重发。 */
+void DJI_Motor_BeginCycle(void);
+BSP_CAN_Status_e DJI_Motor_EndCycle(void);
+
+/* 按配置的总线发送，motor 取自上面三组电机对象。 */
+void DJI_CAN_Send_Motor(BSP_CAN_Bus_e can_bus, DJI_Motor_t *motor, DJI_Control_Mode_e control_mode);
+
+/* 保留按 CAN 端口调用的接口。 */
 void CAN1_Send_DJI_Motor(DJI_Motor_t *motor, DJI_Control_Mode_e control_mode);
 void CAN2_Send_DJI_Motor(DJI_Motor_t *motor, DJI_Control_Mode_e control_mode);
 void CAN3_Send_DJI_Motor(DJI_Motor_t *motor, DJI_Control_Mode_e control_mode);

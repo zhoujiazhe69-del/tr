@@ -105,19 +105,34 @@ BSP_Status BSP_UART_StartReceive(BSP_UART_Id id, BSP_UART_RxCallback callback)
         return BSP_ERROR;
     }
 
-    __HAL_UART_CLEAR_IDLEFLAG(&huart2);                         //F4读取SR和DR，同时清除接收错误标志
+    /* 启动 DMA 和开启 IDLE 中断必须成对完成，避免错误中断在中途终止接收。 */
+    const uint32_t mask = __get_PRIMASK();
+    __disable_irq();
+    __HAL_UART_CLEAR_IDLEFLAG(&huart2);
     rx_callback = callback;
     rx_dma_position = 0U;
     uart_rx_started = 1U;
     result = HAL_UARTEx_ReceiveToIdle_DMA(&huart2, rx_buff, sizeof(rx_buff));
-    if (result != HAL_OK)
+    if (result == HAL_OK)
+    {
+        __HAL_DMA_DISABLE_IT(huart2.hdmarx, DMA_IT_HT);
+    }
+    else
     {
         uart_rx_started = 0U;
-        return (result == HAL_BUSY) ? BSP_BUSY : BSP_ERROR;
+        /* F4 HAL 在 DMA 启动失败时也可能打开 IDLE 中断。 */
+        if (result != HAL_BUSY)
+        {
+            __HAL_UART_DISABLE_IT(&huart2, UART_IT_IDLE);
+        }
     }
+    __set_PRIMASK(mask);
 
-    __HAL_DMA_DISABLE_IT(huart2.hdmarx, DMA_IT_HT);
-    return BSP_OK;
+    if (result == HAL_OK)
+    {
+        return BSP_OK;
+    }
+    return (result == HAL_BUSY) ? BSP_BUSY : BSP_ERROR;
 }
 
 /*----------------------------------------------------------处理循环DMA新增的数据----------------------------------------------------------*/

@@ -1,6 +1,5 @@
 # H723 hardware sources and settings, selected by the root CMake project.
 set(BOARD_DIR "${CMAKE_CURRENT_LIST_DIR}")
-set(BOARD_FREERTOS_PORT "ARM_CM7/r0p1")
 
 add_subdirectory(${BOARD_DIR}/cmake/stm32cubemx boards/h723/stm32cubemx)
 target_sources(${CMAKE_PROJECT_NAME} PRIVATE

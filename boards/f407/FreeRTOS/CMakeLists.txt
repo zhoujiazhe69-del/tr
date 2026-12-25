@@ -8,13 +8,11 @@ target_sources(freertos_kernel PRIVATE
     source/event_groups.c
     source/stream_buffer.c
     portable/MemMang/heap_4.c
-    portable/GCC/${BOARD_FREERTOS_PORT}/port.c
+    portable/GCC/ARM_CM4F/port.c
 )
 
 target_include_directories(freertos_kernel PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/include
-    ${CMAKE_CURRENT_SOURCE_DIR}/portable/GCC/${BOARD_FREERTOS_PORT}
-    ${CODE_ROOT_DIR}/boards/${BOARD}/Config
+    ${CMAKE_CURRENT_SOURCE_DIR}/portable/GCC/ARM_CM4F
+    ${CMAKE_CURRENT_SOURCE_DIR}/../Config
 )
-
-target_link_libraries(freertos_kernel PUBLIC stm32cubemx)

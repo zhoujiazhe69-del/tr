@@ -24,6 +24,7 @@
 #define DM_REG_ACC                   4U        //加速度
 #define DM_REG_DEC                   5U        //减速度
 #define DM_REG_MAX_SPD               6U        //最大速度
+#define DM_REG_MST_ID                7U        //反馈帧 CAN ID
 #define DM_REG_TIMEOUT               9U        //超时时间
 #define DM_REG_CTRL_MODE             10U       //控制模式
 
@@ -49,6 +50,7 @@ typedef struct
     float speed_rad_s;                 //输出轴速度
     float torque_nm;                   //输出轴扭矩
     BSP_CAN_Bus_e can_bus;             //本帧实际接收总线
+    uint32_t rx_ms;                    //本帧到达时间，ms
     bool received;
 } DM_Motor_msg;
 
@@ -63,8 +65,12 @@ typedef struct
 extern DM_Motor dm_motor;
 
 /*---------------------------------------------------------------DM电机接口---------------------------------------------------------------*/
+/* 启动 CAN 前注册指定总线的反馈，保留原多总线初始化接口。 */
+BSP_CAN_Status_e DM_Motor_InitBus(BSP_CAN_Bus_e bus);
 void DM_Motor_Init(void);
 const DM_MIT_Config_t *DM_Motor_Get_Config(uint32_t motor_id);
+/* 初始化时为指定 CAN/ID 选择通信量程，发送和反馈共用。config 需静态存储，NULL 恢复默认量程。 */
+BSP_CAN_Status_e DM_Motor_Set_Config(BSP_CAN_Bus_e can_bus, uint32_t motor_id, const DM_MIT_Config_t *config);
 /* 复制缓存的同一帧反馈；支持任务或裸机调用，false 表示该总线尚无对应反馈。
  * 不主动请求新反馈、不判断在线超时；同一 ID 不同时用于多条总线。 */
 bool DM_Motor_Get_Feedback(BSP_CAN_Bus_e can_bus, uint32_t motor_id, DM_Motor_msg *feedback);
@@ -73,9 +79,12 @@ uint16_t float_to_uint(float x, float x_min, float x_max, uint8_t bits);
 /* p_des：rad；v_des：rad/s；kp/kd：MIT 增益；t_ff：N·m。返回实际 CAN 发送状态。 */
 BSP_CAN_Status_e CAN_Motor_DM_MIT(BSP_CAN_Bus_e can_bus, uint32_t ID,
                                float p_des, float v_des, float kp, float kd, float t_ff);
+BSP_CAN_Status_e CAN_Motor_DM_Speed(BSP_CAN_Bus_e can_bus, uint32_t id, float speed_rad_s);
 void CAN_Motor_DM_Pos_Speed(BSP_CAN_Bus_e can_bus, uint32_t ID, float p_des, float v_des);
 void CAN_Motor_DM_Pos_Speed_Current(BSP_CAN_Bus_e can_bus, uint32_t ID, float p_des, float v_des, float i_des);
 
+/* 请求读寄存器，应答由 CAN 接收回调处理。 */
+BSP_CAN_Status_e CAN_Motor_DM_Read_Reg(BSP_CAN_Bus_e can_bus, uint32_t motor_id, uint8_t rid);
 BSP_CAN_Status_e CAN_Motor_DM_Write_Reg(BSP_CAN_Bus_e can_bus, uint32_t motor_id, uint8_t rid, uint32_t value);
 void CAN_Motor_DM_Save_Reg(BSP_CAN_Bus_e can_bus, uint32_t motor_id);
 void CAN_Motor_DM_Write_Reg_Float(BSP_CAN_Bus_e can_bus, uint32_t motor_id, uint8_t rid, float value);

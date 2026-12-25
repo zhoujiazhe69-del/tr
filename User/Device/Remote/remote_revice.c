@@ -16,7 +16,7 @@
 #define RC_GEAR_MID_MIN                  594    // 其他三档开关的中档下边界
 #define RC_GEAR_MID_MAX                  1394   // 其他三档开关的中档上边界
 
-static uint8_t rc_rx_started;
+static volatile uint8_t rc_rx_started;
 static volatile bool rc_has_frame;
 
 static uint8_t crsf_frame[CRSF_MAX_FRAME_SIZE];  // CRSF 组帧缓冲区
@@ -30,7 +30,12 @@ static void RC_Process_RxBuffer(const uint8_t *data, uint16_t len);
 
 static void RC_Start_DMA(void)
 {
-    rc_rx_started = BSP_UART_StartReceive(BSP_UART_REMOTE, RC_Process_RxBuffer) == BSP_OK;
+    /* 错误回调可能先于启动函数返回，保留回调对重试标志的更新。 */
+    rc_rx_started = 1U;
+    if (BSP_UART_StartReceive(BSP_UART_REMOTE, RC_Process_RxBuffer) != BSP_OK)
+    {
+        rc_rx_started = 0U;
+    }
 }
 
 static void RC_Reset_Crsf_Parser(void)
