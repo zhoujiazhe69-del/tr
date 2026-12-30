@@ -8,7 +8,7 @@ if(NOT BOARD MATCHES "^[a-z0-9_]+$" OR
     message(FATAL_ERROR "Board '${BOARD}' is not integrated. Available boards: h723, f407.")
 endif()
 
-project(Code LANGUAGES C ASM)
+project(Code LANGUAGES C CXX ASM)
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 set(CMAKE_C_EXTENSIONS ON)
