@@ -21,11 +21,6 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE
     test/lift.c
     test/test.c
     test/remote.c
-
-    ../test/chassis/wheel_test.c
-
-    ../vofa+/vofa.cpp
-    ../vofa+/vofa_demo.cpp
 )
 
 option(HC04_TUNING "Run the HC04 motor tuning program on F407" OFF)
@@ -48,9 +43,6 @@ target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/Application
     ${CMAKE_CURRENT_SOURCE_DIR}/Alogorithm
     ${CMAKE_CURRENT_SOURCE_DIR}/Lib
-    ${CMAKE_CURRENT_SOURCE_DIR}/BSP 
-    ${CMAKE_CURRENT_SOURCE_DIR}/../test/chassis
-    ${CMAKE_CURRENT_SOURCE_DIR}/../vofa+
 )
 
 target_link_libraries(${CMAKE_PROJECT_NAME}
