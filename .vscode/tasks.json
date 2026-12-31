@@ -47,6 +47,62 @@
             }
         },
         {
+            "label": "固件: 预览当前预设",
+            "dependsOn": "CMake: Configure",
+            "type": "process",
+            "command": "python3",
+            "args": [
+                "${workspaceFolder}/tools/flash.py",
+                "--build-dir",
+                "${command:cmake.buildDirectory}",
+                "--show-target"
+            ],
+            "options": {
+                "cwd": "${workspaceFolder}"
+            },
+            "problemMatcher": []
+        },
+        {
+            "label": "UART: Build HEX",
+            "dependsOn": "CMake: Configure",
+            "type": "process",
+            "command": "cmake",
+            "args": [
+                "--build",
+                "${command:cmake.buildDirectory}",
+                "--target",
+                "serial-hex"
+            ],
+            "options": {
+                "cwd": "${workspaceFolder}"
+            },
+            "problemMatcher": ["$gcc"]
+        },
+        {
+            "label": "UART: Flash",
+            "dependsOn": "CMake: Configure",
+            "type": "process",
+            "command": "python3",
+            "args": [
+                "${workspaceFolder}/tools/flash.py",
+                "--build-dir",
+                "${command:cmake.buildDirectory}",
+                "--serial-port",
+                "${input:stm32SerialPort}",
+                "--serial-reset",
+                "${input:stm32SerialReset}"
+            ],
+            "options": {
+                "cwd": "${workspaceFolder}"
+            },
+            "problemMatcher": ["$gcc"],
+            "presentation": {
+                "reveal": "always",
+                "panel": "dedicated",
+                "clear": true
+            }
+        },
+        {
             "label": "DAPLink: Flash",
             "dependsOn": "CMake: Build",
             "dependsOrder": "sequence",
@@ -66,6 +122,21 @@
                 "panel": "dedicated",
                 "clear": true
             }
+        }
+    ],
+    "inputs": [
+        {
+            "id": "stm32SerialPort",
+            "type": "promptString",
+            "description": "STM32 串口设备",
+            "default": "/dev/ttyUSB0"
+        },
+        {
+            "id": "stm32SerialReset",
+            "type": "pickString",
+            "description": "STM32 进入 Bootloader 的方式",
+            "options": ["manual", "ch340c"],
+            "default": "manual"
         }
     ]
 }

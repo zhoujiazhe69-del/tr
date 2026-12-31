@@ -42,6 +42,7 @@ cmake --build --preset h723-debug
 `build/h723-release/Code.elf`。原来的 `Debug`、`Release` 名称保留为根目录预设的别名。
 F407 使用 `f407-debug` 或 `f407-release`，产物分别位于 `build/f407-debug/`
 和 `build/f407-release/`。
+F407 的常规固件上电循环执行大地夹箱、抬升和搬下。达妙接 CAN1，M3508 接 CAN2。
 
 VS Code 中先通过 `CMake: Select Configure Preset` 选择板子和构建模式，例如
 `f407-debug` 或 `h723-debug`。`Ctrl+Shift+B` 会配置并构建当前选中的预设；
@@ -120,21 +121,21 @@ cmake --build --preset f407-arm-remote
 - 天空模式下 CH5 发出 DM 下放指令时开气泵，CH8 上升沿关气泵。第一次用 CH9 夹取时，M2006 先向张开方向寻零。
 - 球夹爪的角度未标定时只执行一级抬升。遥控停帧没有超时停机保护，不能用关闭发射机代替急停。
 
-### F407 大地上电夹箱测试
+### F407 大地上电夹箱
 
-上电前将夹爪张开，M3508 摆到测量扣箱行程时的起点。上电或复位后，一级抬升先到 2.55 rad。到位后开始夹取，M3508 同时从上电首次反馈位置沿编码减小方向转动 35695 个计数。确认夹住且 M3508 到位后，一级继续升至 8 rad。夹空时松开夹爪，停发 M3508 的位置指令，一级保持 2.55 rad。再次取箱由下次上电或复位触发。
+上电前将夹爪张开。一级先到 2.4 rad，一级到位后达妙夹爪开始夹取。确认夹住后，一级升到 8 rad，到位后调用 `ground_putdown_start()`。下降期间保持夹紧，一级到达 2.4 rad 后才松爪。夹空时一级保持 2.4 rad 并松爪。确认夹爪张开后开始下一轮，M3508 保持零电流。
 
 ```bash
-cmake --preset f407-arm-box-auto
-cmake --build --preset f407-arm-box-auto
-python3 tools/flash.py --build-dir build/f407-arm-box-auto
+cmake --preset f407-debug
+cmake --build --preset f407-debug
+python3 tools/flash.py --build-dir build/f407-debug
 ```
 
 该固件的夹爪和一级抬升 ID 分别为 1 和 3，M3508 为 ID 7。`f407-arm-box-auto` 使用 CAN2 接达妙、CAN1 接 M3508。`f407-arm-box-auto-dm-can1` 使用 CAN1 接达妙、CAN2 接 M3508。烧录脚本校验后会复位并启动流程。
 
 ### F407 HC04 调参
 
-HC04 接 USART3，默认 9600 8N1。用 `cmake --preset f407-debug -DHC04_TUNING=ON` 配置，再用 `cmake --build --preset f407-debug` 构建。使用 `-DHC04_TUNING=OFF` 切回常规测试入口。
+HC04 接 USART3，默认 9600 8N1。选择 `f407-hc04-tuning` 预设，产物位于 `build/f407-hc04-tuning/`。切回常规入口时选择 `f407-debug`。
 HC04 的 DM 接 CAN1，天空 DM4310 为 ID 2，大地 DM4340P 为 ID 1，可分别单独连接测试，均用 MIT 模式。抬升 M3508 接 CAN2，默认与遥控共用 `LIFT2_ID`（ID 7）。大地张开目标为 1.35 rad，夹取目标为 −1.2 rad，开合轨迹速度为 3 rad/s。
 
 | HC04 按键 | 动作 |
@@ -204,7 +205,7 @@ CH6 切换输入归属。天空机构已启动的夹取、翻转、达妙目标�
 
 天空模式控制天空吸盘、CAN2 上的 M2006 夹爪和翻转 M3508，以及 CAN1 上的 DM4310。CH5（A）第一次上升沿转到直立位 `1.5708 rad`，下一次上升沿下放到水平位 `0 rad`，之后交替。切入天空的交接期间收到 CH5 上升沿时，交接完成后再执行。CH9（C）每次拨入第 3 档时，M2006 在夹取与张开确认零点之间切换，保持档位不会重复触发。CH7（F）每次进入高档给 M3508 输出轴目标加 90°，进入低档减 90°，回中档和保持原档都维持目标。累计只在天空模式下进行，输出轴速度上限为 30 rpm。翻转电机的 `SKY_ARM_M3508_ID` 为 5。
 
-H723 和 F407 的两路吸盘均为高电平吸合、低电平关闭。天空吸盘接 PC8（`SUCTION_EN`），天空模式下 CH5 请求 DM 下放时开启，CH8（B）上升沿关闭。同一帧收到两个请求时以关闭为准。球吸盘接 PC7（`BALL_SUCTION_EN`），球模式由 CH8（B）控制，高档开启，低档关闭。两路上电均为低电平，退出各自模式或遥控停帧后保持最近的输出电平。
+H723 和 F407 的两路吸盘均为高电平吸合、低电平关闭。F407 的天空吸盘接 PF2（`SUCTION_EN`），球吸盘接 PF3（`BALL_SUCTION_EN`）。H723 的天空吸盘接 PC8，球吸盘接 PC7。天空模式下 CH5 请求 DM 下放时开启，CH8（B）上升沿关闭。同一帧收到两个请求时以关闭为准。球模式由 CH8（B）控制，高档开启，低档关闭。两路上电均为低电平，退出各自模式或遥控停帧后保持最近的输出电平。
 
 `remote_sky_only_init()` 仅用于独立调试天空机构，忽略 CH6 且不控制底盘。
 
@@ -265,7 +266,7 @@ PID 初值沿用现有代码，在 `lift_init()` 中调整；目标按实际机�
 大地模式第一次把 CH8 拨入高档，一级升到 3.5 rad，反馈进入 ±0.2 rad 后张开夹爪。开始张开后，离开高档再拨入高档即可收回，夹爪先合到 0 rad，反馈进入 ±0.05 rad 后一级下降到 0 rad。大地夹爪使用 MIT 位置控制，张开 1.35 rad，夹取 −1.2 rad，开合轨迹速度 3 rad/s。Kp 固定为 100，Kd 固定为 5，前馈扭矩为 0。反馈暂时超时或异常时清零输出，有效反馈恢复后从当前位置继续原动作。过扭矩时锁定当前方向。保护参数和上板注意事项见[大地夹爪参数](Dos/机械臂参数清单.md#大地夹爪)。
 
 夹爪、抬升文件已按原文件名集中到 `User/test/`，参数分别保留在模块头文件和初始化函数中，源码继续通过 `User/CMakeLists.txt` 编入固件。
-`test.h` 汇总调试接口。常规固件的板级主循环通过 `test_run()` 调用 `remote_run()`，按所选模式控制夹爪。
+`test.h` 汇总调试接口。F407 常规主循环调用 `ground_pickup_run()`。遥控固件通过 `test_run()` 调用 `remote_run()`，按所选模式控制夹爪。
 
 控制模块的具体写法总结在 [Dos/控制模块代码风格.md](Dos/控制模块代码风格.md)。
 
@@ -310,6 +311,48 @@ VS Code 的 `DAPLink: Flash` 任务先构建，再把当前构建目录传给该
 ```bash
 python3 tools/flash.py --build-dir build/f407-debug --dry-run
 python3 tools/flash.py --build-dir build/h723-debug --dry-run
+```
+
+### 串口烧录和构建目录
+
+安装 Robocon 固件烧录扩展后，日常从 VS Code 左侧的 **固件烧录** 面板操作。
+展开 F407 或 H723，按用途选程序，再预览、生成 HEX 或选择串口／DAPLink 烧录。
+列表来自本仓库的 CMake 预设，验证编译的文件不会进入列表。扩展源码及打包方式见
+[固件烧录扩展说明](tools/firmware-panel/README.md)。
+
+在 VS Code 通过 **CMake: Select Configure Preset** 按板子和用途选择预设。
+可先运行 **固件: 预览当前预设**，查看实际配置的板子、用途及烧录路径。预览只配置工程，
+无需连接板子。确认后运行 **Tasks: Run Task → UART: Flash**。
+任务读取该预设的构建目录，构建 `serial-hex`，从该次链接的 ELF 生成同目录下的
+`serial-flash.hex`，再把路径传给 `stm32flash` 写入和校验。编译或转换失败时任务停止。
+需要让 VS Code 能在 PATH 中找到 `stm32flash`。这个任务直接调用命令行工具。
+
+继续使用 SerialFlash 扩展时，可先选预设并运行 **UART: Build HEX**，然后重新打开扩展的
+**Select Firmware**。列表只显示正式预设目录直接生成的 `serial-flash.hex`。扩展会保留你手动
+选中的文件，切换 CMake 预设后需要重新选择。日常用 **UART: Flash** 时只选择一次预设。
+
+串口按实际连接选择，当前工作区常用 `/dev/ttyUSB0`。默认使用 `manual`，
+烧录前手动将板子复位到系统 Bootloader，结束后恢复 BOOT0 再复位。
+`ch340c` 使用 RTS/DTR 控制 BOOT0 和复位，适用于原 SerialFlash 的
+`dtr-low-rts-high` 接线，首次使用时需验证板上的实际电平和时序。
+
+| 用途 | 目录示例 |
+| --- | --- |
+| 日常板上固件 | `build/f407-debug/`、`build/h723-debug/` |
+| 专用上板测试 | `build/f407-pump-test/`、`build/f407-hc04-tuning/` |
+| AI 临时交叉编译 | `build/ai/f407-pump-test/<本次目录>/` |
+| 电脑端自动测试 | `build/host-tests/<板子>/` |
+
+AI 验证时可用 `-B` 把同一个预设构建到临时目录。两个烧录入口都拒绝从
+`build/ai/` 写板，该目录可用于 `--dry-run` 核对命令。需要上板时，
+在 VS Code 选择相同的预设并运行对应的烧录任务，任务会在正式目录重新构建。
+
+```bash
+mkdir -p build/ai/f407-pump-test
+ai_build=$(mktemp -d build/ai/f407-pump-test/check.XXXXXX)
+cmake --preset f407-pump-test -B "$ai_build" &&
+    cmake --build "$ai_build" --target serial-hex
+python3 tools/flash.py --build-dir "$ai_build" --serial-port /dev/ttyUSB0 --dry-run
 ```
 
 下载脚本的电脑端检查：

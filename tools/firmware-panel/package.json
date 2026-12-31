@@ -1,0 +1,65 @@
+{
+    "name": "robocon-firmware",
+    "displayName": "Robocon 固件烧录",
+    "description": "从 Robocon 工程的 CMake 预设预览、构建和烧录固件",
+    "version": "0.1.0",
+    "publisher": "robocon-local",
+    "engines": {
+        "vscode": "^1.85.0"
+    },
+    "categories": ["Other"],
+    "files": ["extension.js", "targets.js", "chip.svg", "README.md"],
+    "main": "./extension.js",
+    "extensionKind": ["workspace"],
+    "activationEvents": ["workspaceContains:tools/flash.py"],
+    "capabilities": {
+        "untrustedWorkspaces": {
+            "supported": false
+        }
+    },
+    "contributes": {
+        "commands": [
+            {"command": "roboconFirmware.actions", "title": "固件烧录: 选择操作"},
+            {"command": "roboconFirmware.preview", "title": "固件烧录: 预览", "icon": "$(eye)"},
+            {"command": "roboconFirmware.flash", "title": "固件烧录: 构建并烧录", "icon": "$(play)"},
+            {"command": "roboconFirmware.log", "title": "固件烧录: 查看日志", "icon": "$(output)"}
+        ],
+        "viewsContainers": {
+            "activitybar": [
+                {"id": "roboconFirmware", "title": "固件烧录", "icon": "chip.svg"}
+            ]
+        },
+        "views": {
+            "roboconFirmware": [
+                {
+                    "id": "roboconFirmware.targets",
+                    "name": "固件烧录",
+                    "when": "roboconFirmware.workspace"
+                }
+            ]
+        },
+        "menus": {
+            "view/title": [
+                {"command": "roboconFirmware.log", "when": "view == roboconFirmware.targets", "group": "navigation"}
+            ],
+            "view/item/context": [
+                {
+                    "command": "roboconFirmware.preview",
+                    "when": "view == roboconFirmware.targets && viewItem == roboconFirmware.target",
+                    "group": "inline@1"
+                },
+                {
+                    "command": "roboconFirmware.flash",
+                    "when": "view == roboconFirmware.targets && viewItem == roboconFirmware.target",
+                    "group": "inline@2"
+                }
+            ],
+            "commandPalette": [
+                {"command": "roboconFirmware.actions", "when": "roboconFirmware.workspace"},
+                {"command": "roboconFirmware.log", "when": "roboconFirmware.workspace"},
+                {"command": "roboconFirmware.preview", "when": "false"},
+                {"command": "roboconFirmware.flash", "when": "false"}
+            ]
+        }
+    }
+}

@@ -1,5 +1,8 @@
 {
     "version": 3,
+    "vendor": {
+        "robocon.local/firmware-panel/1.0": {}
+    },
     "configurePresets": [
         {
             "name": "default",
@@ -8,11 +11,18 @@
             "binaryDir": "${sourceDir}/build/${presetName}",
             "toolchainFile": "${sourceDir}/cmake/gcc-arm-none-eabi.cmake",
             "cacheVariables": {
-                "BOARD": "h723"
+                "BOARD": "h723",
+                "ARM_BOX_AUTO_TEST": "OFF",
+                "ARM_DM_ON_CAN1": "OFF",
+                "ARM_REMOTE_TEST": "OFF",
+                "ARM_SKY_BARE_TEST": "OFF",
+                "F407_PUMP_TEST": "OFF",
+                "HC04_TUNING": "OFF"
             }
         },
         {
             "name": "h723-debug",
+            "displayName": "H723｜整机遥控｜Debug",
             "inherits": "default",
             "cacheVariables": {
                 "CMAKE_BUILD_TYPE": "Debug"
@@ -20,6 +30,7 @@
         },
         {
             "name": "h723-release",
+            "displayName": "H723｜整机遥控｜Release",
             "inherits": "default",
             "cacheVariables": {
                 "CMAKE_BUILD_TYPE": "Release"
@@ -27,6 +38,7 @@
         },
         {
             "name": "f407-debug",
+            "displayName": "F407｜大地夹箱循环（达妙 CAN1）｜Debug",
             "inherits": "default",
             "cacheVariables": {
                 "BOARD": "f407",
@@ -35,6 +47,7 @@
         },
         {
             "name": "f407-release",
+            "displayName": "F407｜大地夹箱循环（达妙 CAN1）｜Release",
             "inherits": "default",
             "cacheVariables": {
                 "BOARD": "f407",
@@ -42,7 +55,24 @@
             }
         },
         {
+            "name": "f407-hc04-tuning",
+            "displayName": "F407｜HC04 电机调参",
+            "inherits": "f407-debug",
+            "cacheVariables": {
+                "HC04_TUNING": "ON"
+            }
+        },
+        {
+            "name": "f407-pump-test",
+            "displayName": "F407｜气泵上电测试（PF0–PF3）",
+            "inherits": "f407-debug",
+            "cacheVariables": {
+                "F407_PUMP_TEST": "ON"
+            }
+        },
+        {
             "name": "f407-arm-box-auto",
+            "displayName": "F407｜大地夹箱自动测试（达妙 CAN2）",
             "inherits": "f407-debug",
             "cacheVariables": {
                 "ARM_BOX_AUTO_TEST": "ON",
@@ -52,6 +82,7 @@
         },
         {
             "name": "f407-arm-box-auto-dm-can1",
+            "displayName": "F407｜大地夹箱自动测试（达妙 CAN1）",
             "inherits": "f407-arm-box-auto",
             "cacheVariables": {
                 "ARM_DM_ON_CAN1": "ON"
@@ -59,6 +90,7 @@
         },
         {
             "name": "f407-arm-remote",
+            "displayName": "F407｜机械臂遥控",
             "inherits": "f407-debug",
             "cacheVariables": {
                 "ARM_REMOTE_TEST": "ON",
@@ -67,6 +99,7 @@
         },
         {
             "name": "h723-arm-remote",
+            "displayName": "H723｜机械臂遥控",
             "inherits": "h723-debug",
             "cacheVariables": {
                 "ARM_REMOTE_TEST": "ON",
@@ -74,17 +107,45 @@
             }
         },
         {
+            "name": "f407-sky-bare",
+            "displayName": "F407｜天空取块上电测试",
+            "inherits": "f407-debug",
+            "cacheVariables": {
+                "ARM_SKY_BARE_TEST": "ON",
+                "ARM_DM_ON_CAN1": "ON"
+            }
+        },
+        {
+            "name": "h723-sky-bare",
+            "displayName": "H723｜天空取块上电测试",
+            "inherits": "h723-debug",
+            "cacheVariables": {
+                "ARM_SKY_BARE_TEST": "ON",
+                "ARM_DM_ON_CAN1": "ON"
+            }
+        },
+        {
             "name": "Debug",
+            "displayName": "H723｜整机遥控｜Debug 兼容别名",
             "inherits": "h723-debug",
             "binaryDir": "${sourceDir}/build/h723-debug"
         },
         {
             "name": "Release",
+            "displayName": "H723｜整机遥控｜Release 兼容别名",
             "inherits": "h723-release",
             "binaryDir": "${sourceDir}/build/h723-release"
         }
     ],
     "buildPresets": [
+        {
+            "name": "f407-hc04-tuning",
+            "configurePreset": "f407-hc04-tuning"
+        },
+        {
+            "name": "f407-pump-test",
+            "configurePreset": "f407-pump-test"
+        },
         {
             "name": "f407-arm-box-auto-dm-can1",
             "configurePreset": "f407-arm-box-auto-dm-can1"
@@ -100,6 +161,14 @@
         {
             "name": "h723-arm-remote",
             "configurePreset": "h723-arm-remote"
+        },
+        {
+            "name": "f407-sky-bare",
+            "configurePreset": "f407-sky-bare"
+        },
+        {
+            "name": "h723-sky-bare",
+            "configurePreset": "h723-sky-bare"
         },
         {
             "name": "f407-debug",

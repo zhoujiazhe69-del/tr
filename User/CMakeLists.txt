@@ -2,6 +2,7 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE
     Alogorithm/pid.c
 
     Application/freertos_start.c
+    Application/ground_pickup.c
 
     Control/Chassis/chassis_control.c
 

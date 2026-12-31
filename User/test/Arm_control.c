@@ -44,10 +44,20 @@ typedef enum
     CLAW_ZEROING
 } Claw_Phase_e;
 
+typedef struct
+{
+    bool ready;
+    int32_t min_ecd;
+    int32_t max_ecd;
+    uint32_t since_ms;
+    uint32_t last_ms;
+} Claw_Still_t;
+
 static DJI_Motor_t *sky_motor;
 static Claw_Phase_e claw_phase;
 static uint32_t claw_rx_count;
 static int32_t claw_zero_ecd;
+static Claw_Still_t claw_still;
 static bool claw_over_current;
 static uint32_t claw_over_since_ms;
 Sky_Grip_State_e sky_grip_state;
@@ -94,9 +104,9 @@ static Claw_Feedback_t claw_read_feedback(void)
     return feedback;
 }
 
-static bool claw_current_confirmed(bool over_current, uint32_t confirm_ms)
+static bool claw_zero_current_confirmed(int16_t current)
 {
-    if (!over_current)
+    if (current <= SKY_ZERO_CURRENT_MA)
     {
         claw_over_current = false;
         return false;
@@ -108,7 +118,55 @@ static bool claw_current_confirmed(bool over_current, uint32_t confirm_ms)
         claw_over_current  = true;
         claw_over_since_ms = now;
     }
-    return (now - claw_over_since_ms) >= confirm_ms;
+    return (now - claw_over_since_ms) >= SKY_ZERO_CONFIRM_MS;
+}
+
+static bool claw_close_still(int32_t ecd)
+{
+    const uint32_t now    = BSP_GetTickMs();
+    const int32_t min_ecd = (ecd < claw_still.min_ecd) ? ecd : claw_still.min_ecd;
+    const int32_t max_ecd = (ecd > claw_still.max_ecd) ? ecd : claw_still.max_ecd;
+    if (!claw_still.ready || (now - claw_still.last_ms >= SKY_CLOSE_FEEDBACK_MS) ||
+        ((int64_t)max_ecd - min_ecd > SKY_CLOSE_STILL_ECD))
+    {
+        claw_still.ready    = true;
+        claw_still.min_ecd  = ecd;
+        claw_still.max_ecd  = ecd;
+        claw_still.since_ms = now;
+    }
+    else
+    {
+        claw_still.min_ecd = min_ecd;
+        claw_still.max_ecd = max_ecd;
+    }
+    claw_still.last_ms = now;
+    return (now - claw_still.since_ms) >= SKY_CLOSE_STILL_MS;
+}
+
+static void claw_close_update(void)
+{
+    const Claw_Feedback_t feedback = claw_read_feedback();
+    if (feedback.count == claw_rx_count)
+    {
+        return;
+    }
+    claw_rx_count = feedback.count;
+
+    const int64_t travel = (int64_t)claw_zero_ecd - feedback.ecd;
+    if (travel >= SKY_HOME_MAX_TRAVEL_ECD)
+    {
+        claw_phase = CLAW_TRAVEL_LIMIT;
+        return;
+    }
+
+    if ((claw_phase == CLAW_CLOSING) && claw_close_still(feedback.ecd) &&
+        (travel > SKY_CLOSE_STILL_ECD))
+    {
+        claw_phase = CLAW_GRIPPED;
+        /* 确认夹紧后保留速度环积分，降低电流限幅。 */
+        sky_motor->speed_pid->max_out  = SKY_HOLD_LIMIT_MA;
+        sky_motor->speed_pid->max_iout = SKY_HOLD_LIMIT_MA;
+    }
 }
 
 static bool claw_close(float rpm)
@@ -126,38 +184,14 @@ static bool claw_close(float rpm)
 
     if (claw_phase == CLAW_IDLE)
     {
-        claw_phase        = CLAW_CLOSING;
-        claw_over_current = false;
+        claw_phase       = CLAW_CLOSING;
+        claw_still.ready = false;
         claw_pid_init();
     }
 
     if ((claw_phase == CLAW_CLOSING) || (claw_phase == CLAW_GRIPPED))
     {
-        Claw_Feedback_t feedback = claw_read_feedback();
-        if (feedback.count != claw_rx_count)
-        {
-            claw_rx_count           = feedback.count;
-            const int64_t travel    = (int64_t)claw_zero_ecd - feedback.ecd;
-            const int16_t current   = feedback.current;
-            const bool over_current = (current > SKY_HOME_CURRENT_MA) || (current < -SKY_HOME_CURRENT_MA);
-            if (travel >= SKY_HOME_MAX_TRAVEL_ECD)
-            {
-                claw_phase = CLAW_TRAVEL_LIMIT;
-            }
-            else if ((claw_phase == CLAW_CLOSING) &&
-                     claw_current_confirmed((travel >= 0) && over_current, SKY_HOME_CONFIRM_MS))
-            {
-                claw_phase = CLAW_GRIPPED;
-                /* 保留速度环积分，只降低夹紧电流上限。 */
-                sky_motor->speed_pid->max_out  = SKY_HOLD_LIMIT_MA;
-                sky_motor->speed_pid->max_iout = SKY_HOLD_LIMIT_MA;
-            }
-        }
-        else
-        {
-            /* 反馈中断只清除计时，继续发送夹取指令。 */
-            claw_over_current = false;
-        }
+        claw_close_update();
     }
 
     if (claw_phase == CLAW_TRAVEL_LIMIT)
@@ -200,7 +234,7 @@ bool sky_grip_confirm_zero(void)
         if (feedback.count != claw_rx_count)
         {
             claw_rx_count = feedback.count;
-            if (claw_current_confirmed(feedback.current > SKY_ZERO_CURRENT_MA, SKY_ZERO_CONFIRM_MS))
+            if (claw_zero_current_confirmed(feedback.current))
             {
                 claw_zero_ecd           = feedback.ecd;
                 claw_phase              = CLAW_IDLE;
@@ -421,7 +455,7 @@ bool dm_init_angle(void)
     return dm_pos_ready;
 }
 
-float sky_dm_target_rad(bool forward)
+static float sky_dm_target_rad(bool forward)
 {
     return forward ? SKY_ARM_DM_UPRIGHT_RAD : SKY_ARM_DM_HORIZONTAL_RAD;
 }
@@ -524,7 +558,7 @@ static int32_t flip_origin_ecd;
 static int32_t flip_steps;
 static int flip_dir;
 
-bool sky_flip_init(uint32_t id, int direction)
+static bool sky_flip_init(uint32_t id, int direction)
 {
     static DJI_Motor_t *const flip_motors[] = {
         &motor_3508.ID1, &motor_3508.ID2, &motor_3508.ID3, &motor_3508.ID4,
@@ -597,6 +631,21 @@ void sky_flip_run(int32_t step_delta)
     DJI_CAN_Send_Motor(SKY_ARM_M3508_CAN, flip_motor, ANGLE_CONTROL);
 }
 
+static void sky_flip_zero_output(void)
+{
+    PID_Clear(flip_motor->speed_pid);
+    PID_Clear(flip_motor->angle_pid);
+    DJI_CAN_Send_Motor(SKY_ARM_M3508_CAN, flip_motor, ZERO_OUTPUT);
+}
+
+void sky_flip_pause(void)
+{
+    if (flip_origin_set)
+    {
+        sky_flip_zero_output();
+    }
+}
+
 void sky_flip_return(void)
 {
     if (flip_origin_set)
@@ -604,11 +653,6 @@ void sky_flip_return(void)
         flip_steps = 0;
         sky_flip_run(0);
     }
-}
-
-void m3508_turn(void)
-{
-    sky_flip_run(flip_steps == 0 ? 1 : 0);
 }
 
 /* ---------------- 大地 DM4340P 夹爪 ---------------- */
@@ -957,9 +1001,7 @@ BSP_CAN_Status_e sky_stop(void)
     sky_grip(0.0f);
     if (flip_motor != NULL)
     {
-        PID_Clear(flip_motor->speed_pid);
-        PID_Clear(flip_motor->angle_pid);
-        DJI_CAN_Send_Motor(SKY_ARM_M3508_CAN, flip_motor, ZERO_OUTPUT);
+        sky_flip_zero_output();
     }
 
     /* 再次进入天空时从新反馈开始保持，避免沿用切换前的轨迹。 */

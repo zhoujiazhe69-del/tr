@@ -18,8 +18,9 @@
 #define SKY_ZERO_RPM            35.0f     // 张开确认零点的输出轴速度，rpm
 #define SKY_ZERO_CURRENT_MA     3500      // 张开方向的转矩电流阈值，mA
 #define SKY_ZERO_CONFIRM_MS     100U      // 张开零点所需的连续过流时间，ms
-#define SKY_HOME_CURRENT_MA     3500      // C610 反馈转矩电流绝对值阈值，mA
-#define SKY_HOME_CONFIRM_MS     300U      // 夹取成功所需的连续过流时间，ms
+#define SKY_CLOSE_STILL_ECD     200       // 停稳窗口内的最大编码值变化，转子计数
+#define SKY_CLOSE_STILL_MS      300U      // 夹取停稳确认时间，ms
+#define SKY_CLOSE_FEEDBACK_MS   20U       // 允许的夹取反馈间隔，ms
 #define SKY_HOME_LIMIT_MA       4000.0f   // 张开确认和夹取的电流指令限幅，mA
 #define SKY_HOLD_LIMIT_MA       2500.0f   // 确认夹取后持续夹紧的电流指令限幅，mA
 #define SKY_HOME_MAX_TRAVEL_ECD 1862744   // 相对机械零点允许减少的累计编码计数
@@ -94,9 +95,6 @@ void sky_dm_set_mit_gains(float kp, float kd);
 /* 返回最近发送的位置给定，无给定为 NAN。 */
 float sky_dm_reference_rad(void);
 
-/* 返回转出或返回的绝对目标，单位 rad。 */
-float sky_dm_target_rad(bool forward);
-
 /* 按最新使能反馈判断角度误差。true 判直立，false 判水平，tolerance_rad 为允许误差。 */
 bool sky_dm_at_target(bool forward, float tolerance_rad);
 
@@ -120,7 +118,7 @@ bool first_lift_at_target(float angle_rad, float tolerance_rad);
 /* ---------------- 天空 M3508 翻转 ---------------- */
 #define SKY_ARM_M3508_CAN MOTOR_DJI_CAN
 #ifndef SKY_ARM_M3508_ID
-#define SKY_ARM_M3508_ID 5U  // CAN1 天空翻转 M3508，0 跳过
+#define SKY_ARM_M3508_ID 5U  // 天空翻转 M3508 电调 ID，0 跳过
 #endif
 #ifndef SKY_ARM_M3508_DIR
 #define SKY_ARM_M3508_DIR 1  // 正向翻转 90°
@@ -128,15 +126,12 @@ bool first_lift_at_target(float angle_rad, float tolerance_rad);
 #define SKY_ARM_M3508_RATIO     (3591.0f / 187.0f)  // M3508 P19 减速比
 #define SKY_ARM_M3508_LIMIT_RAW 12288.0f            // C620 电流指令幅值，对应 15 A
 
-/* 初始化翻转电机，方向为 1 或 -1。 */
-bool sky_flip_init(uint32_t id, int direction);
-
 /* 每周期调用，step_delta 为本次有符号步数，每步 90°，传 0 保持目标。 */
 void sky_flip_run(int32_t step_delta);
+/* 输出零电流，保留翻转零点和累计目标。 */
+void sky_flip_pause(void);
 /* 周期回到翻转起始累计编码值，回位后保持。 */
 void sky_flip_return(void);
-/* 单次翻转调试入口，周期调用以保持首次请求的目标。 */
-void m3508_turn(void);
 
 /* ---------------- 大地 DM4340P 夹爪 ---------------- */
 #define GROUND_CAN             MOTOR_DM_CAN  // 大地和球共用 DM4340P

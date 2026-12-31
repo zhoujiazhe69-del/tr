@@ -91,6 +91,69 @@ class FlashSelectionTests(unittest.TestCase):
         self.assertIn(str(self.root / "boards/f407/openocd.cfg"), run.call_args.args[0])
         self.assertIn(str(directory / "Code.elf"), run.call_args.args[0][-1])
 
+    def test_uart_builds_its_own_hex_before_programming(self):
+        directory = self.create_build("f407-pump-test")
+        firmware = directory / "serial-flash.hex"
+
+        def run_command(command, **kwargs):
+            if command[0] == "cmake":
+                firmware.touch()
+
+        with patch.object(flash.subprocess, "run", side_effect=run_command) as run, redirect_stdout(io.StringIO()):
+            flash.main(["--build-dir", str(directory), "--serial-port", "/dev/ttyUSB0",
+                        "--serial-reset", "ch340c"])
+
+        build, program = [call.args[0] for call in run.call_args_list]
+        self.assertEqual(build, ["cmake", "--build", str(directory), "--target", "serial-hex"])
+        self.assertEqual(program, ["stm32flash", "-w", str(firmware), "-v",
+                                   "-i", flash.CH340C_RESET_SEQUENCE, "/dev/ttyUSB0"])
+
+    def test_uart_build_failure_never_opens_port_even_with_old_hex(self):
+        directory = self.create_build("test-build")
+        (directory / "serial-flash.hex").touch()
+        error = flash.subprocess.CalledProcessError(1, ["cmake"])
+        with patch.object(flash.subprocess, "run", side_effect=error) as run, redirect_stdout(io.StringIO()):
+            with self.assertRaises(flash.subprocess.CalledProcessError):
+                flash.main(["--build-dir", str(directory), "--serial-port", "/dev/ttyUSB0"])
+        run.assert_called_once()
+
+    def test_empty_uart_port_does_not_fall_back_to_swd(self):
+        directory = self.create_build("regular")
+        with patch.object(flash.subprocess, "run") as run, redirect_stderr(io.StringIO()):
+            with self.assertRaises(SystemExit):
+                flash.main(["--build-dir", str(directory), "--serial-port", ""])
+        run.assert_not_called()
+
+    def test_ai_builds_cannot_reach_either_programmer(self):
+        directory = self.create_build("ai/f407-pump-test/check")
+        for transport in ([], ["--serial-port", "/dev/ttyUSB0"]):
+            with self.subTest(transport=transport):
+                with patch.object(flash.subprocess, "run") as run, redirect_stderr(io.StringIO()):
+                    with self.assertRaises(SystemExit):
+                        flash.main(["--build-dir", str(directory), *transport])
+                run.assert_not_called()
+
+    def test_uart_preview_can_show_an_ai_build_without_running_commands(self):
+        directory = self.create_build("ai/h723-debug/check", "h723")
+        output = io.StringIO()
+        with patch.object(flash.subprocess, "run") as run, redirect_stdout(output):
+            flash.main(["--build-dir", str(directory), "--serial-port", "/dev/ttyUSB0", "--dry-run"])
+        run.assert_not_called()
+        self.assertIn(f"stm32flash -w {directory / 'serial-flash.hex'} -v /dev/ttyUSB0", output.getvalue())
+
+    def test_show_target_reports_configured_mode_without_building(self):
+        directory = self.create_build("f407-pump-test")
+        (directory / "Code.elf").unlink()
+        with (directory / "CMakeCache.txt").open("a", encoding="utf-8") as cache:
+            cache.write("FIRMWARE_MODE:INTERNAL=气泵上电测试（PF0–PF3）\n")
+
+        output = io.StringIO()
+        with patch.object(flash.subprocess, "run") as run, redirect_stdout(output):
+            flash.main(["--build-dir", str(directory), "--show-target"])
+        run.assert_not_called()
+        self.assertIn("F407｜气泵上电测试（PF0–PF3）｜Debug", output.getvalue())
+        self.assertIn(str(directory / "serial-flash.hex"), output.getvalue())
+
 
 if __name__ == "__main__":
     unittest.main()

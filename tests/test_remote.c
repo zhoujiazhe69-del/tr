@@ -3,6 +3,7 @@
 
 #include "Arm_control.h"
 #include "bsp_suction.h"
+#include "bsp_time.h"
 #include "bsp_uart.h"
 #include "chassis_control.h"
 #include "lift.h"
@@ -38,6 +39,11 @@ static Lift2_Level_e lift_level;
 static int32_t lift_target;
 static int dm_action;        // 1 转出，-1 返回
 static int sky_claw_action;  // 1 夹取，-1 松开
+static bool sky_gripped      = true;
+static bool sky_opened       = true;
+static bool sky_down_arrived = true;
+static bool sky_up_arrived   = true;
+static uint32_t tick_ms;
 static int ground_claw_action;
 static int ball_claw_action;
 static bool ball_configured;
@@ -80,16 +86,38 @@ void sky_grip_init(void)
     sky_grip_inits++;
 }
 
+uint32_t BSP_GetTickMs(void)
+{
+    return tick_ms;
+}
+
 void sky_grip(float speed)
 {
     assert(speed >= 0.0f);
     sky_claw_action = (speed > 0.0f) ? 1 : 0;
 }
 
+bool sky_home(void)
+{
+    sky_claw_action = 1;
+    return sky_gripped;
+}
+
 bool sky_grip_confirm_zero(void)
 {
     sky_zero_calls++;
-    return true;
+    return sky_opened;
+}
+
+bool sky_dm_at_target(bool forward, float tolerance_rad)
+{
+    assert(tolerance_rad == 0.1f);
+    return forward ? sky_up_arrived : sky_down_arrived;
+}
+
+void sky_flip_pause(void)
+{
+    flip_action = false;
 }
 
 void sky_dm_standby(void)
@@ -156,7 +184,7 @@ bool first_lift_at_target(float angle_rad, float tolerance_rad)
     {
         return first_lift_at_zero;
     }
-    assert(angle_rad == LIFT1_MID_RAD);
+    assert(angle_rad == LIFT1_MID_RAD || angle_rad == 2.4f);
     return first_lift_arrived;
 }
 
@@ -689,13 +717,65 @@ bool ground_grip_position(float *angle_rad, uint32_t *rx_ms)
     return true;
 }
 
+static void Check_Sky_Pickup(void)
+{
+    const unsigned int previous_grip_inits = sky_grip_inits;
+    const unsigned int previous_zero_calls = sky_zero_calls;
+    sky_gripped                            = false;
+    sky_down_arrived                       = false;
+    sky_opened                             = false;
+    sky_up_arrived                         = false;
+    dm_action                              = 0;
+
+    arm_sky_pick_init();
+    assert(arm_sky_pick_run() == ARM_SKY_IDLE && suction_action == -1);
+    assert(arm_sky_pick_start() && !arm_sky_pick_start());
+    assert(arm_sky_flip_add(2) && arm_sky_flip_add(-1));
+    assert(arm_sky_pick_run() == ARM_SKY_GRIPPING);
+    assert(sky_claw_action == 1 && dm_action == 0 && suction_action == -1 && !flip_action);
+
+    sky_gripped = true;
+    assert(arm_sky_pick_run() == ARM_SKY_LOWERING);
+    assert(dm_action == -1 && suction_action == 1 && !flip_action);
+    assert(arm_sky_pick_run() == ARM_SKY_LOWERING && sky_grip_inits == previous_grip_inits);
+
+    sky_down_arrived = true;
+    assert(arm_sky_pick_run() == ARM_SKY_OPENING && sky_grip_inits == previous_grip_inits + 1U);
+    assert(arm_sky_pick_run() == ARM_SKY_OPENING && sky_zero_calls == previous_zero_calls + 1U);
+    tick_ms += 3000U;
+    assert(arm_sky_pick_run() == ARM_SKY_OPENING && dm_action == -1 && !flip_action);
+
+    sky_opened = true;
+    tick_ms    = UINT32_MAX - 500U;
+    assert(arm_sky_pick_run() == ARM_SKY_WAITING);
+    tick_ms += 1999U;
+    assert(arm_sky_pick_run() == ARM_SKY_WAITING && dm_action == -1 && !flip_action);
+    tick_ms++;
+    assert(arm_sky_pick_run() == ARM_SKY_RAISING && dm_action == 1);
+    assert(arm_sky_pick_run() == ARM_SKY_RAISING && flip_steps == 0 && suction_action == 1);
+
+    sky_up_arrived = true;
+    assert(arm_sky_pick_run() == ARM_SKY_READY && flip_steps == 1 && suction_action == 1);
+    tick_ms += 60000U;
+    assert(arm_sky_pick_run() == ARM_SKY_READY && flip_steps == 1 && suction_action == 1);
+    arm_sky_suction_set(false);
+    assert(arm_sky_flip_add(-2));
+    assert(arm_sky_pick_run() == ARM_SKY_READY && flip_steps == -1 && suction_action == -1);
+    assert(arm_sky_pick_start());
+    assert(arm_sky_pick_run() == ARM_SKY_LOWERING && !flip_action && suction_action == 1);
+    arm_sky_suction_set(false);
+    assert(arm_sky_pick_run() == ARM_SKY_OPENING && suction_action == -1);
+}
+
 static void Check_Arm_Sequence(void)
 {
     const unsigned int previous_lift_calls = first_lift_calls;
     assert(arm_box_pick_start());
-    box_angle = -1.1f;
+    box_angle = -1.2f;
     assert(arm_box_run() == ARM_BOX_CLOSING && ground_claw_action == 1);
-    box_angle = GROUND_MIN;
+    box_angle = -1.49f;
+    assert(arm_box_run() == ARM_BOX_CLOSING);
+    box_angle = -1.5f;
     assert(arm_box_run() == ARM_BOX_OPEN_EMPTY && ground_claw_action == -1);
     assert(arm_box_run() == ARM_BOX_OPEN_EMPTY && first_lift_calls == previous_lift_calls);
     assert(arm_box_pick_start());
@@ -705,7 +785,7 @@ static void Check_Arm_Sequence(void)
         box_rx_ms += 10U;
         assert(arm_box_run() == ARM_BOX_CLOSING);
     }
-    box_angle = -1.0f;
+    box_angle = -1.183f;
     box_rx_ms += 10U;
     assert(arm_box_run() == ARM_BOX_CLOSING);
     for (unsigned int i = 0U; i < 10U; i++)
@@ -721,14 +801,14 @@ static void Check_Arm_Sequence(void)
     box_rx_ms += 10U;
     assert(arm_box_run_with_lift_ready(false) == ARM_BOX_WAIT_LIFT);
     assert(first_lift_calls == previous_lift_calls && ground_claw_action == 1);
-    assert(arm_box_run_with_lift_ready(true) == ARM_BOX_LIFTING && first_lift_target == LIFT1_HIGH_RAD);
-    assert(arm_box_place_start());
+    assert(arm_box_run_with_lift_target(true, 2.0f) == ARM_BOX_LIFTING && first_lift_target == 2.0f);
+    assert(arm_box_place_start_at(2.4f));
     assert(arm_box_run() == ARM_BOX_LOWERING && ground_claw_action == 1);
-    assert(first_lift_target == LIFT1_MID_RAD);
+    assert(first_lift_target == 2.4f);
     assert(arm_box_run() == ARM_BOX_LOWERING && ground_claw_action == 1);
     first_lift_arrived = true;
     assert(arm_box_run() == ARM_BOX_OPEN_PLACED && ground_claw_action == -1);
-    assert(first_lift_target == LIFT1_MID_RAD);
+    assert(first_lift_target == 2.4f);
 
     flip_action = false;
     arm_sky_suction_run(true, false);
@@ -858,6 +938,7 @@ int main(void)
         Check_Shared_Lifts();
         Check_Arm_Sequence();
         Check_Ground_Deploy_Button();
+        Check_Sky_Pickup();
         puts("Remote channel mapping and unconfigured wheel checks passed");
         return 0;
     }

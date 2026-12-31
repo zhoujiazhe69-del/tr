@@ -82,6 +82,9 @@ void second_lift(float angle);
 /* 周期调用。目标和容差均为转子计数，零点为首次反馈位置。到位时返回 true。 */
 bool second_lift_position_ecd(int32_t target_ecd, uint32_t tolerance_ecd);
 
+/* 按输出轴速度 home_rpm 寻零，再按相对零点的有符号转子计数定位。 */
+bool second_lift_home_position_ecd(float home_rpm, int32_t offset_ecd, uint32_t tolerance_ecd);
+
 /* 周期调用。初始化后先向最高位寻零，零点为最高档 1 级，此档忽略 target_ecd。
  * 2、3 级的 target_ecd 是相对零点的非负转子编码计数，一圈为 8192 计数。
  * 1 级在确认零点或提交位置目标时返回 true，其他档位在提交位置目标后返回 true。 */

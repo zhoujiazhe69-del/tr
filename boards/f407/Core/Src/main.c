@@ -25,7 +25,12 @@
 
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
+#if defined(F407_GROUND_PICKUP)
+#include "bsp_time.h"
+#include "ground_pickup.h"
+#elif !defined(F407_PUMP_TEST)
 #include "test.h"
+#endif
 
 /* USER CODE END Includes */
 
@@ -97,8 +102,29 @@ int main(void)
   MX_USART2_UART_Init();
   MX_USART3_UART_Init();
   /* USER CODE BEGIN 2 */
+#if defined(F407_PUMP_TEST)
+  /* 临时测试接线：PF0～PF3 同时开启。 */
+  GPIO_InitTypeDef pump_pins = {0};
+  HAL_GPIO_WritePin(GPIOF, GPIO_PIN_0 | GPIO_PIN_1, GPIO_PIN_RESET);
+  pump_pins.Pin = GPIO_PIN_0 | GPIO_PIN_1;
+  pump_pins.Mode = GPIO_MODE_OUTPUT_PP;
+  pump_pins.Pull = GPIO_NOPULL;
+  pump_pins.Speed = GPIO_SPEED_FREQ_LOW;
+  HAL_GPIO_Init(GPIOF, &pump_pins);
+  HAL_GPIO_WritePin(GPIOF, GPIO_PIN_0 | GPIO_PIN_1 | GPIO_PIN_2 | GPIO_PIN_3, GPIO_PIN_SET);
+#else
+#if defined(F407_GROUND_PICKUP)
+  if (ground_pickup_init() != BSP_CAN_OK)
+  {
+    Error_Handler();
+  }
+  const uint32_t period_ms = GROUND_PICKUP_PERIOD_MS;
+#else
   test_init();
-  uint32_t test_last_ms = BSP_GetTickMs();
+  const uint32_t period_ms = TEST_RUN_PERIOD_MS;
+#endif
+  uint32_t last_run_ms = BSP_GetTickMs();
+#endif
 
   /* USER CODE END 2 */
 
@@ -109,12 +135,18 @@ int main(void)
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
+#if !defined(F407_PUMP_TEST)
     uint32_t now_ms = BSP_GetTickMs();
-    if ((uint32_t)(now_ms - test_last_ms) >= TEST_RUN_PERIOD_MS)
+    if ((uint32_t)(now_ms - last_run_ms) >= period_ms)
     {
-      test_last_ms = now_ms;
+      last_run_ms = now_ms;
+#if defined(F407_GROUND_PICKUP)
+      ground_pickup_run();
+#else
       test_run();
+#endif
     }
+#endif
   }
   /* USER CODE END 3 */
 }

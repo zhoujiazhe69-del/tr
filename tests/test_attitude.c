@@ -239,6 +239,8 @@ int main(void)
     test_irq_mask          = 0U;
     const int32_t zero_ecd = motor->total_ecd;
 
+    assert(!second_lift_home_position_ecd(10.0f, -20146, 4000U));
+    assert(motor->target_ecd == zero_ecd - 20146);
     assert(second_lift_run(LIFT2_LEVEL_3, LIFT2_LEVEL_3_ECD));
     assert(motor->target_ecd == zero_ecd + 316467);
     assert(second_lift_run(LIFT2_LEVEL_2, LIFT2_LEVEL_2_ECD));
@@ -306,6 +308,10 @@ int main(void)
     second_lift_init();
     assert(!second_lift_run(LIFT2_LEVEL_3, LIFT2_LEVEL_3_ECD));
     assert(motor->target_speed < 0 && motor->speed_pid->max_out == LIFT2_ZERO_LIMIT_RAW);
+
+    second_lift_init();
+    assert(!second_lift_home_position_ecd(10.0f, -20146, 4000U));
+    assert(motor->target_speed > 0 && motor->speed_pid->max_out == LIFT2_ZERO_LIMIT_RAW);
 
     /* 即使启动时 CAN 一直忙，等待遥控也能逐步完成配置、使能。 */
     dm_calls  = 0U;

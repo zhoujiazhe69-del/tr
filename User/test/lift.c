@@ -247,7 +247,7 @@ bool second_lift_position_ecd(int32_t target_ecd, uint32_t tolerance_ecd)
            (speed >= -LIFT2_POSITION_TOLERANCE_RPM) && (speed <= LIFT2_POSITION_TOLERANCE_RPM);
 }
 
-static bool lift_find_zero(void)
+static bool lift_find_zero(float home_rpm)
 {
     /* 从同一帧取得电流和编码值，正常反馈到达前保持零输出。 */
     const uint32_t mask = __get_PRIMASK();
@@ -263,16 +263,17 @@ static bool lift_find_zero(void)
         return false;
     }
 
+    const uint32_t now = BSP_GetTickMs();
     if (lift_state != LIFT2_ZEROING)
     {
         lift_state        = LIFT2_ZEROING;
         lift_rx_count     = count;
+        lift_last_rx_ms   = now;
         lift_over_current = false;
         lift_speed_pid_init(true);
         PID_Clear(lift_motor->angle_pid);
     }
 
-    const uint32_t now = BSP_GetTickMs();
     /* 两个控制周期可读到同一反馈。仅用新帧确认，长时间断帧后重新计时。 */
     if (now - lift_last_rx_ms >= LIFT2_ZERO_CONFIRM_MS)
     {
@@ -282,7 +283,7 @@ static bool lift_find_zero(void)
     {
         lift_rx_count              = count;
         lift_last_rx_ms            = now;
-        const int32_t home_current = (LIFT2_ZERO_RPM < 0.0f) ? -current : current;
+        const int32_t home_current = (home_rpm < 0.0f) ? -current : current;
         if (home_current <= LIFT2_ZERO_CURRENT_RAW)
         {
             lift_over_current = false;
@@ -303,9 +304,37 @@ static bool lift_find_zero(void)
         }
     }
 
-    lift_motor->target_speed = (int16_t)(LIFT2_ZERO_RPM * LIFT2_RATIO);
+    if (now - lift_last_rx_ms >= LIFT2_POSITION_FEEDBACK_MS)
+    {
+        DJI_CAN_Send_Motor(LIFT_CAN, lift_motor, ZERO_OUTPUT);
+        return false;
+    }
+
+    lift_motor->target_speed = (int16_t)(home_rpm * LIFT2_RATIO);
     DJI_CAN_Send_Motor(LIFT_CAN, lift_motor, SPEED_CONTROL);
     return false;
+}
+
+bool second_lift_home_position_ecd(float home_rpm, int32_t offset_ecd, uint32_t tolerance_ecd)
+{
+    if (lift_motor == NULL)
+    {
+        return false;
+    }
+    if (lift_state != LIFT2_ZEROED)
+    {
+        /* 确认零点后先停止寻零，下一周期再发离开挡块的目标。 */
+        (void)lift_find_zero(home_rpm);
+        return false;
+    }
+
+    const int64_t target = (int64_t)lift_zero_ecd + offset_ecd;
+    if ((target < INT32_MIN) || (target > INT32_MAX))
+    {
+        second_lift_stop();
+        return false;
+    }
+    return second_lift_position_ecd((int32_t)target, tolerance_ecd);
 }
 
 bool second_lift_run(Lift2_Level_e level, int32_t target_ecd)
@@ -334,7 +363,7 @@ bool second_lift_run(Lift2_Level_e level, int32_t target_ecd)
     if (lift_state != LIFT2_ZEROED)
     {
         /* 确认零点的周期只停止寻零输出，其他档位从下一周期开始定位。 */
-        const bool zeroed = lift_find_zero();
+        const bool zeroed = lift_find_zero(LIFT2_ZERO_RPM);
         return zeroed && (level == LIFT2_LEVEL_1);
     }
 

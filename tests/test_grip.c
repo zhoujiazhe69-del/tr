@@ -188,16 +188,16 @@ static void Confirm_Sky_Zero(uint16_t ecd, uint16_t zero_ecd)
     assert(sky_grip_confirm_zero() && sky_grip_state == SKY_GRIP_HOME_HOLD);
 }
 
-static void Confirm_Sky_Hold(uint16_t ecd, uint16_t held_ecd, int16_t current)
+static void Confirm_Sky_Hold(uint16_t ecd, uint16_t held_ecd)
 {
-    for (uint32_t elapsed = 0U; elapsed < 300U; elapsed++)
+    for (uint32_t elapsed = 0U; elapsed < SKY_CLOSE_STILL_MS; elapsed++)
     {
-        Feed_Sky(ecd, 0, current);
+        Feed_Sky(ecd, 0, 0);
         sky_grip(0.5f);
         assert(sky_grip_state == SKY_GRIP_HOMING);
         tick_ms++;
     }
-    Feed_Sky(held_ecd, 0, current);
+    Feed_Sky(held_ecd, 0, 0);
     sky_grip(0.5f);
     assert(sky_grip_state == SKY_GRIP_HOLDING);
 }
@@ -255,21 +255,28 @@ static void test_sky_grip(void)
 
     sky_grip(0.5f);
     assert(sky_grip_state == SKY_GRIP_HOMING && motor->target_speed == -171);
-    assert(motor->current_out < 0 && motor->current_out > -SKY_HOME_CURRENT_MA);
+    assert(motor->current_out < 0 && motor->current_out > -SKY_ZERO_CURRENT_MA);
     sky_grip(100.0f);
     assert(motor->target_speed == -1260);
 
-    Feed_Sky(contact + 20U, 0, SKY_HOME_CURRENT_MA + 1);
-    sky_grip(0.5f);
-    assert(sky_grip_state == SKY_GRIP_HOMING);
-    tick_ms++;
-    Feed_Sky(contact + 20U, 0, SKY_HOME_CURRENT_MA);
-    sky_grip(0.5f);
-    assert(sky_grip_state == SKY_GRIP_HOMING);
-    tick_ms++;
-    Confirm_Sky_Hold(contact + 1U, contact, SKY_HOME_CURRENT_MA + 1);
+    /* 夹取范围内持续移动时，即使电流超过原阈值也不能确认。 */
+    for (uint32_t elapsed = 0U; elapsed <= SKY_CLOSE_STILL_MS; elapsed++)
+    {
+        Feed_Sky((uint16_t)(contact - elapsed), 0, SKY_ZERO_CURRENT_MA + 1);
+        sky_grip(0.5f);
+        assert(sky_grip_state == SKY_GRIP_HOMING);
+        tick_ms++;
+    }
+
+    const uint16_t held = contact - SKY_CLOSE_STILL_MS - SKY_CLOSE_STILL_ECD - 1U;
+    Feed_Sky(held, 0, 0);
+    assert(!sky_home());
+    tick_ms += SKY_CLOSE_STILL_MS;
+    Feed_Sky(held, 0, 0);
+    assert(!sky_home());
+    Confirm_Sky_Hold(held + 1U, held);
     assert(motor->target_speed == -171 && motor->current_out == -(int16_t)SKY_HOLD_LIMIT_MA);
-    Feed_Sky(contact - 5U, 0, 0);
+    Feed_Sky(held - 5U, 0, 0);
     sky_grip(0.5f);
     assert(sky_grip_state == SKY_GRIP_HOLDING && motor->current_out == -(int16_t)SKY_HOLD_LIMIT_MA);
 
@@ -288,21 +295,20 @@ static void test_sky_grip(void)
     sky_grip(0.5f);
     assert(sky_grip_state == SKY_GRIP_HOMING);
 
-    /* 起点外过流或当前周期缺少新反馈时，不能完成确认。 */
+    /* 零位附近停稳或反馈超时，均不能完成确认。 */
     for (uint32_t elapsed = 0U; elapsed <= 300U; elapsed++)
     {
-        Feed_Sky(new_zero + 1U, 0, SKY_HOME_CURRENT_MA + 1);
+        Feed_Sky(new_zero + 1U, 0, SKY_ZERO_CURRENT_MA + 1);
         sky_grip(0.5f);
         assert(sky_grip_state == SKY_GRIP_HOMING);
         tick_ms++;
     }
-    Feed_Sky(new_zero, 0, SKY_HOME_CURRENT_MA + 1);
+    Feed_Sky(new_zero, 0, SKY_ZERO_CURRENT_MA + 1);
     sky_grip(0.5f);
     tick_ms += 10000U;
     unsigned int seek_calls = dji_calls;
     sky_grip(0.5f);
     assert(sky_grip_state == SKY_GRIP_HOMING && dji_calls == seek_calls + 1U && motor->current_out < 0);
-    Confirm_Sky_Hold(new_zero, new_zero, SKY_HOME_CURRENT_MA + 1);
     sky_grip(0.0f);
     assert(sky_grip_state == SKY_GRIP_IDLE && motor->current_out == 0);
 
@@ -318,19 +324,19 @@ static void test_sky_grip(void)
         remaining -= 2048;
     }
     ecd = (uint16_t)((ecd + 8192U - (uint32_t)remaining) % 8192U);
-    Feed_Sky(ecd, -360, -(SKY_HOME_CURRENT_MA + 1));
+    Feed_Sky(ecd, -360, -(SKY_ZERO_CURRENT_MA + 1));
     assert(start_ecd - motor->total_ecd == 1862743);
     sky_grip(100.0f);
     assert(sky_grip_state == SKY_GRIP_HOMING);
 
     tick_ms += 300U;
     ecd = (uint16_t)((ecd + 8191U) % 8192U);
-    Feed_Sky(ecd, -360, -(SKY_HOME_CURRENT_MA + 1));
+    Feed_Sky(ecd, -360, -(SKY_ZERO_CURRENT_MA + 1));
     sky_grip(100.0f);
     assert(sky_grip_state == SKY_GRIP_HOME_FAULT && motor->target_speed == 0 && motor->current_out == 0);
     assert(dji_frame.data[slot * 2U] == 0U && dji_frame.data[slot * 2U + 1U] == 0U);
 
-    Feed_Sky(ecd, 0, -(SKY_HOME_CURRENT_MA + 1));
+    Feed_Sky(ecd, 0, -(SKY_ZERO_CURRENT_MA + 1));
     sky_grip(0.5f);
     sky_release();
     assert(sky_grip_state == SKY_GRIP_HOME_FAULT && motor->current_out == 0);
@@ -340,12 +346,14 @@ static void test_sky_grip(void)
     assert(!sky_grip_confirm_zero());
     tick_ms = UINT32_MAX - 50U;
     Confirm_Sky_Zero(ecd, ecd);
-    tick_ms = UINT32_MAX - 150U;
-    Confirm_Sky_Hold(ecd, ecd, -(SKY_HOME_CURRENT_MA + 1));
+    tick_ms               = UINT32_MAX - 150U;
+    const uint16_t closed = (uint16_t)((ecd + 8192U - (SKY_CLOSE_STILL_ECD + 5U)) % 8192U);
+    Confirm_Sky_Hold(closed, closed);
+    ecd = closed;
     assert(motor->current_out == -(int16_t)SKY_HOLD_LIMIT_MA && dm_calls == 0U);
 
     /* 物块滑脱后即使仍在持续夹紧，碰到原行程上限也必须停电流。 */
-    motor->total_ecd -= SKY_HOME_MAX_TRAVEL_ECD - 1;
+    motor->total_ecd -= SKY_HOME_MAX_TRAVEL_ECD - 1 - (SKY_CLOSE_STILL_ECD + 5);
     Feed_Sky(ecd, 0, 0);
     sky_grip(0.5f);
     assert(sky_grip_state == SKY_GRIP_HOLDING && motor->current_out < 0);
@@ -678,7 +686,7 @@ static void Test_Sky_Arm(void)
         assert(dm_angle == 0.0f && dm_speed == 0.0f && dm_kp == 0.0f && dm_kd == 0.0f && dm_torque == 0.0f);
     }
 
-    m3508_turn();
+    sky_flip_run(1);
     if ((SKY_ARM_M3508_ID == 0U) || ((SKY_ARM_M3508_DIR + 0) == 0))
     {
         assert(dji_calls == start_dji);
@@ -697,14 +705,14 @@ static void Test_Sky_Arm(void)
 
     BSP_CAN_Frame_t frame = { .id = 0x200U + id, .length = 8U };
     callbacks[SKY_ARM_M3508_CAN](SKY_ARM_M3508_CAN, &frame);
-    m3508_turn();
+    sky_flip_run(0);
     int32_t flip_target = 39328 * (SKY_ARM_M3508_DIR + 0);
     assert(flip->target_ecd == flip_target);
     assert(flip->angle_pid->max_out == 30.0f * SKY_ARM_M3508_RATIO);
     assert(flip->current_out * (SKY_ARM_M3508_DIR + 0) > 0);
     frame.data[1] = 60U;
     callbacks[SKY_ARM_M3508_CAN](SKY_ARM_M3508_CAN, &frame);
-    m3508_turn();
+    sky_flip_run(0);
     assert(flip->total_ecd == 60 && flip->target_ecd == flip_target);
 
     /* 未到位再按也从上次目标累加，第五次可越过一整圈。 */
