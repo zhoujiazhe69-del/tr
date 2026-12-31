@@ -18,6 +18,7 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE
 
     test/arm_dm.c
     test/Arm_control.c
+    test/arm_linkage.c
     test/lift.c
     test/test.c
     test/remote.c

@@ -4,7 +4,7 @@
 #include "board_config.h"
 
 /* A reduced-capability fixture checks that unused logical buses stay isolated. */
-const Board_Config_t board_config = {.name = "test", .can_bus_count = 2U};
+const Board_Config_t board_config = { .name = "test", .can_bus_count = 2U };
 static unsigned int port_calls;
 static unsigned int received_a;
 static unsigned int received_b;
@@ -37,7 +37,7 @@ static void receiver_b(BSP_CAN_Bus_e bus, const BSP_CAN_Frame_t *frame)
 
 int main(void)
 {
-    BSP_CAN_Frame_t frame = {.id = 0x201U, .length = 8U, .data = {0, 1, 2, 3, 4, 5, 6, 42}};
+    BSP_CAN_Frame_t frame = { .id = 0x201U, .length = 8U, .data = { 0, 1, 2, 3, 4, 5, 6, 42 } };
     assert(BSP_CAN_Start((BSP_CAN_Bus_e)-1) == BSP_CAN_INVALID_ARGUMENT);
     assert(BSP_CAN_Start(BSP_CAN_BUS_COUNT) == BSP_CAN_INVALID_ARGUMENT);
     assert(BSP_CAN_Start(BSP_CAN_BUS_3) == BSP_CAN_UNSUPPORTED);
@@ -47,11 +47,11 @@ int main(void)
     frame.length = 9U;
     assert(BSP_CAN_Send(BSP_CAN_BUS_2, &frame) == BSP_CAN_INVALID_ARGUMENT);
     frame.length = 8U;
-    frame.id = 0x800U;
+    frame.id     = 0x800U;
     assert(BSP_CAN_Send(BSP_CAN_BUS_2, &frame) == BSP_CAN_INVALID_ARGUMENT);
     assert(port_calls == 0U);
 
-    frame.id = 0x201U;
+    frame.id    = 0x201U;
     port_status = BSP_CAN_ERROR;
     assert(BSP_CAN_Start(BSP_CAN_BUS_1) == BSP_CAN_ERROR);
     port_status = BSP_CAN_BUSY;

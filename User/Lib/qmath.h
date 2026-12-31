@@ -2,7 +2,7 @@
 #define __COM_QMATH_H__
 
 #include <stdint.h>
-#include "math.h"
+#include <math.h>
 
 float qsin(float x);
 float qcos(float x);

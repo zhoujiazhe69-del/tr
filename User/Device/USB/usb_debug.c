@@ -23,8 +23,8 @@ static uint16_t USB_Debug_Tx_Used(void)
 
 void USB_Debug_Init(void)
 {
-    usb_debug_tx_head = 0U;
-    usb_debug_tx_tail = 0U;
+    usb_debug_tx_head   = 0U;
+    usb_debug_tx_tail   = 0U;
     usb_debug_tx_length = 0U;
     usb_debug_tx_active = false;
 }
@@ -54,7 +54,7 @@ bool USB_Debug_Write(const uint8_t *data, uint16_t length)
     for (index = 0U; index < length; index++)
     {
         usb_debug_tx_queue[usb_debug_tx_head] = data[index];
-        usb_debug_tx_head = (uint16_t)((usb_debug_tx_head + 1U) %
+        usb_debug_tx_head                     = (uint16_t)((usb_debug_tx_head + 1U) %
                                        USB_DEBUG_TX_QUEUE_SIZE);
     }
 
@@ -93,13 +93,13 @@ void USB_Debug_Process(void)
     for (index = 0U; index < queued_length; index++)
     {
         usb_debug_tx_packet[index] = usb_debug_tx_queue[queue_position];
-        queue_position = (uint16_t)((queue_position + 1U) %
+        queue_position             = (uint16_t)((queue_position + 1U) %
                                     USB_DEBUG_TX_QUEUE_SIZE);
     }
 
     usb_debug_tx_length = queued_length;
     usb_debug_tx_active = true;
-    transmit_result = BSP_USB_Transmit(usb_debug_tx_packet, queued_length);
+    transmit_result     = BSP_USB_Transmit(usb_debug_tx_packet, queued_length);
     if (transmit_result != BSP_OK)
     {
         usb_debug_tx_length = 0U;
@@ -114,7 +114,7 @@ void USB_Debug_TxComplete(void)
         return;
     }
 
-    usb_debug_tx_tail = (uint16_t)((usb_debug_tx_tail + usb_debug_tx_length) %
+    usb_debug_tx_tail   = (uint16_t)((usb_debug_tx_tail + usb_debug_tx_length) %
                                    USB_DEBUG_TX_QUEUE_SIZE);
     usb_debug_tx_length = 0U;
     usb_debug_tx_active = false;

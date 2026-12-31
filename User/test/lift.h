@@ -7,22 +7,28 @@
 #include "dji_motor.h"
 #include "motor_can.h"
 
-#define LIFT_CAN                MOTOR_DJI_CAN   // 二级 M3508
+#define LIFT_CAN MOTOR_DJI_CAN  // 二级 M3508
 
 /* ---------------- 一级抬升：DM4340P MIT ---------------- */
-#define LIFT1_CAN               MOTOR_DM_CAN    // 一级 DM4340P
+#define LIFT1_CAN MOTOR_DM_CAN  // 一级 DM4340P
 #ifndef LIFT1_ID
-#define LIFT1_ID                3U              // CAN2 一级 DM4340P，0 跳过
+#define LIFT1_ID 3U  // 一级 DM4340P，0 跳过
 #endif
-#define LIFT1_DIR               1               // 上升方向，1 或 -1
-#define LIFT1_ZERO              0.0f            // 收回零位对应的 DM 反馈位置，rad
-#define LIFT1_LOW_RAD           0.0f            // CH7 负档，相对收回零位
-#define LIFT1_MID_RAD           3.5f            // CH7 中档
-#define LIFT1_HIGH_RAD          8.0f            // CH7 正档
-#define LIFT1_SPEED_RAD_S       6.0f            // MIT 速度给定幅值上限，输出轴 rad/s
-#define LIFT1_KP                50.0f           // MIT 位置误差增益
-#define LIFT1_KD                2.0f            // MIT 速度误差增益
-#define LIFT1_TORQUE_FF_NM      2.0f            // MIT 前馈扭矩 t_ff，N·m
+#define LIFT1_DIR          1      // 上升方向，1 或 -1
+#define LIFT1_ZERO         0.0f   // 收回零位对应的 DM 反馈位置，rad
+#define LIFT1_LOW_RAD      0.0f   // CH7 负档，相对收回零位
+#define LIFT1_MID_RAD      3.5f   // CH7 中档
+#define LIFT1_HIGH_RAD     8.0f   // CH7 正档
+#define LIFT1_SPEED_RAD_S  6.0f   // MIT 速度给定幅值上限，输出轴 rad/s
+#define LIFT1_KP           50.0f  // MIT 位置误差增益
+#define LIFT1_KD           2.0f   // MIT 速度误差增益
+#define LIFT1_TORQUE_FF_NM 2.0f   // MIT 前馈扭矩 t_ff，N·m
+
+/* 将相对机构零位的目标角度换算为电机反馈坐标，单位 rad。 */
+static inline float first_lift_target_rad(float angle_rad)
+{
+    return LIFT1_ZERO + angle_rad * LIFT1_DIR;
+}
 
 /* 周期发送相对收回零位的输出轴目标角度，单位 rad，正数上升。 */
 void first_lift(float angle);
@@ -37,20 +43,20 @@ BSP_CAN_Status_e first_lift_stop(void);
 
 /* ---------------- 二级抬升：M3508 ---------------- */
 #ifndef LIFT2_ID
-#define LIFT2_ID                4U              // CAN1 二级 M3508，0 跳过
+#define LIFT2_ID 7U  // 二级 M3508，0 跳过
 #endif
-#define LIFT2_DIR               1               // 上升方向，1 或 -1
-#define LIFT2_ZERO              0               // 原角度接口使用的配置零位
-#define LIFT2_RATIO             (3591.0f / 187.0f)   // M3508 P19 减速比
-#define LIFT2_ZERO_RPM          (-10.0f)        // 向编码值减小的最高位寻零的输出轴转速，rpm
-#define LIFT2_ZERO_CURRENT_RAW  3500            // 寻零电流阈值，C620 反馈原始值，待上板整定
-#define LIFT2_ZERO_LIMIT_RAW    4915.0f         // 寻零时的电流指令限幅，C620 原始值
-#define LIFT2_ZERO_CONFIRM_MS   100U            // 连续超过阈值的确认时间，ms
+#define LIFT2_DIR              1                   // 上升方向，1 或 -1
+#define LIFT2_ZERO             0                   // 原角度接口使用的配置零位
+#define LIFT2_RATIO            (3591.0f / 187.0f)  // M3508 P19 减速比
+#define LIFT2_ZERO_RPM         (-10.0f)            // 向编码值减小的最高位寻零的输出轴转速，rpm
+#define LIFT2_ZERO_CURRENT_RAW 3500                // 寻零电流阈值，C620 反馈原始值，待上板整定
+#define LIFT2_ZERO_LIMIT_RAW   4915.0f             // 寻零时的电流指令限幅，C620 原始值
+#define LIFT2_ZERO_CONFIRM_MS  100U                // 连续超过阈值的确认时间，ms
 #ifndef LIFT2_LEVEL_2_ECD
-#define LIFT2_LEVEL_2_ECD       149626          // 中档相对最高档零点的转子编码计数
+#define LIFT2_LEVEL_2_ECD 149626  // 中档相对最高档零点的转子编码计数
 #endif
 #ifndef LIFT2_LEVEL_3_ECD
-#define LIFT2_LEVEL_3_ECD       316467          // 最低档相对最高档零点的转子编码计数
+#define LIFT2_LEVEL_3_ECD 316467  // 最低档相对最高档零点的转子编码计数
 #endif
 
 typedef enum
@@ -72,6 +78,9 @@ void second_lift_stop(void);
 void second_lift_hold(void);
 /* 角度以配置零位为基准，单位 rad，正数上升。累计编码从首次反馈处计数。 */
 void second_lift(float angle);
+
+/* 周期调用。目标和容差均为转子计数，零点为首次反馈位置。到位时返回 true。 */
+bool second_lift_position_ecd(int32_t target_ecd, uint32_t tolerance_ecd);
 
 /* 周期调用。初始化后先向最高位寻零，零点为最高档 1 级，此档忽略 target_ecd。
  * 2、3 级的 target_ecd 是相对零点的非负转子编码计数，一圈为 8192 计数。

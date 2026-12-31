@@ -3,23 +3,22 @@
 #include <stdbool.h>
 #include <string.h>
 
-#define DJI_SEND_ID_200                 0x200U                  //M2006、M3508的ID1~4发送标识符
-#define DJI_SEND_ID_1FF                 0x1FFU                  //M2006、M3508的ID5~8和GM6020的ID1~4发送标识符
-#define DJI_SEND_ID_2FF                 0x2FFU                  //GM6020的ID5~7发送标识符
-#define DJI_FEEDBACK_ID_MIN             0x201U                  //最小反馈标识符
-#define DJI_FEEDBACK_ID_MAX             0x20BU                  //最大反馈标识符
+#define DJI_SEND_ID_200     0x200U  // M2006、M3508的ID1~4发送标识符
+#define DJI_SEND_ID_1FF     0x1FFU  // M2006、M3508的ID5~8和GM6020的ID1~4发送标识符
+#define DJI_SEND_ID_2FF     0x2FFU  // GM6020的ID5~7发送标识符
+#define DJI_FEEDBACK_ID_MIN 0x201U  // 最小反馈标识符
+#define DJI_FEEDBACK_ID_MAX 0x20BU  // 最大反馈标识符
 
-#define DJI_MOTOR_INIT(type, id, speed, angle)    \
-    {                                             \
-        .motor_type = (type),                     \
-        .motor_id   = (id),                       \
-        .speed_pid  = &(speed),                   \
-        .angle_pid  = &(angle),                   \
+#define DJI_MOTOR_INIT(type, id, speed, angle) \
+    {                                          \
+        .motor_type = (type),                  \
+        .motor_id   = (id),                    \
+        .speed_pid  = &(speed),                \
+        .angle_pid  = &(angle),                \
     }
 
 /*---------------------------------------------------------------定义三种电机对象---------------------------------------------------------------*/
-M2006 motor_2006 =
-{
+M2006 motor_2006 = {
     .ID1 = DJI_MOTOR_INIT(DJI_MOTOR_M2006, 1U, motor_2006_speed.ID1, motor_2006_angle.ID1),
     .ID2 = DJI_MOTOR_INIT(DJI_MOTOR_M2006, 2U, motor_2006_speed.ID2, motor_2006_angle.ID2),
     .ID3 = DJI_MOTOR_INIT(DJI_MOTOR_M2006, 3U, motor_2006_speed.ID3, motor_2006_angle.ID3),
@@ -30,8 +29,7 @@ M2006 motor_2006 =
     .ID8 = DJI_MOTOR_INIT(DJI_MOTOR_M2006, 8U, motor_2006_speed.ID8, motor_2006_angle.ID8),
 };
 
-M3508 motor_3508 =
-{
+M3508 motor_3508 = {
     .ID1 = DJI_MOTOR_INIT(DJI_MOTOR_M3508, 1U, motor_3508_speed.ID1, motor_3508_angle.ID1),
     .ID2 = DJI_MOTOR_INIT(DJI_MOTOR_M3508, 2U, motor_3508_speed.ID2, motor_3508_angle.ID2),
     .ID3 = DJI_MOTOR_INIT(DJI_MOTOR_M3508, 3U, motor_3508_speed.ID3, motor_3508_angle.ID3),
@@ -42,8 +40,7 @@ M3508 motor_3508 =
     .ID8 = DJI_MOTOR_INIT(DJI_MOTOR_M3508, 8U, motor_3508_speed.ID8, motor_3508_angle.ID8),
 };
 
-M6020 motor_6020 =
-{
+M6020 motor_6020 = {
     .ID1 = DJI_MOTOR_INIT(DJI_MOTOR_GM6020, 1U, motor_6020_speed.ID1, motor_6020_angle.ID1),
     .ID2 = DJI_MOTOR_INIT(DJI_MOTOR_GM6020, 2U, motor_6020_speed.ID2, motor_6020_angle.ID2),
     .ID3 = DJI_MOTOR_INIT(DJI_MOTOR_GM6020, 3U, motor_6020_speed.ID3, motor_6020_angle.ID3),
@@ -61,8 +58,7 @@ typedef enum
     DJI_GROUP_COUNT
 } DJI_Send_Group_e;
 
-static const uint32_t send_ids[DJI_GROUP_COUNT] =
-{
+static const uint32_t send_ids[DJI_GROUP_COUNT] = {
     [DJI_GROUP_200] = DJI_SEND_ID_200,
     [DJI_GROUP_1FF] = DJI_SEND_ID_1FF,
     [DJI_GROUP_2FF] = DJI_SEND_ID_2FF
@@ -70,16 +66,16 @@ static const uint32_t send_ids[DJI_GROUP_COUNT] =
 
 typedef struct
 {
-    uint32_t feedback_id;               //电机反馈标识符
-    DJI_Send_Group_e group;             //电机所在的控制帧
-    uint8_t send_slot;                  //电机在8字节报文中的位置
-    float output_max;                   //对应电机输出范围
+    uint32_t feedback_id;    // 电机反馈标识符
+    DJI_Send_Group_e group;  // 电机所在的控制帧
+    uint8_t send_slot;       // 电机在8字节报文中的位置
+    float output_max;        // 对应电机输出范围
 } DJI_Motor_Protocol_t;
 
 typedef struct
 {
     int16_t output[4];
-    bool pending;                       //本周期至少有一台电机更新
+    bool pending;  // 本周期至少有一台电机更新
 } DJI_Send_Frame_t;
 
 typedef struct
@@ -163,7 +159,7 @@ static int16_t DJI_Motor_Control_Calc(DJI_Motor_t *motor, DJI_Control_Mode_e con
 /*--------------------------------------------------------------发送一组电机数据--------------------------------------------------------------*/
 static BSP_CAN_Status_e DJI_CAN_Send_Frame(BSP_CAN_Bus_e can_bus, uint32_t send_id, const int16_t output[4])
 {
-    BSP_CAN_Frame_t motor_tx_message = {0};
+    BSP_CAN_Frame_t motor_tx_message = { 0 };
 
     motor_tx_message.id     = send_id;
     motor_tx_message.length = 8U;
@@ -198,7 +194,7 @@ void DJI_CAN_Send_Motor(BSP_CAN_Bus_e can_bus, DJI_Motor_t *motor, DJI_Control_M
         /* 同组未更新的电机输出置零，避免带上上一周期的电流。 */
         memset(frame->output, 0, sizeof(frame->output));
     }
-    frame->output[protocol.send_slot] = DJI_Motor_Control_Calc(motor, control_mode, protocol.output_max);
+    frame->output[protocol.send_slot]                                  = DJI_Motor_Control_Calc(motor, control_mode, protocol.output_max);
     can_data->feedback_map[protocol.feedback_id - DJI_FEEDBACK_ID_MIN] = motor;
 
     if (cycle_active)
@@ -234,7 +230,7 @@ BSP_CAN_Status_e DJI_Motor_EndCycle(void)
 
             /* 不阻塞其他组，也不在下一周期补发过时的指令。 */
             BSP_CAN_Status_e status = DJI_CAN_Send_Frame((BSP_CAN_Bus_e)bus, send_ids[group], frame->output);
-            *frame = (DJI_Send_Frame_t){0};
+            *frame                  = (DJI_Send_Frame_t){ 0 };
             if ((status != BSP_CAN_OK) && (result == BSP_CAN_OK))
             {
                 result = status;

@@ -27,27 +27,27 @@
 #include "usart.h"
 
 #ifndef HC04_BAUD
-#define HC04_BAUD                 9600U
+#define HC04_BAUD 9600U
 #endif
 
 #ifndef HC04_TX_JUSTFLOAT
-#define HC04_TX_JUSTFLOAT         0
+#define HC04_TX_JUSTFLOAT 0
 #endif
 
-#define HC04_PERIOD_MS            2U
-#define HC04_FEEDBACK_MS          100U
-#define HC04_MODE_DELAY_MS        5U         // 等待电机应用新的控制模式
-#define HC04_DISPLAY_MS           350U
-#define HC04_PLOT_MS              60U        // 9600 波特率下与显示数据共用 USART3
-#define HC04_JUSTFLOAT_MS         50U        // 6 路，每帧 28 字节
-#define HC04_KEY_REARM_MS         100U       // 只发按下时，同一按键再次触发的最小间隔
-#define HC04_TEXT_KEY_IDLE_MS     20U        // 无换行的纯文本按键以串口空闲分隔
-#define HC04_RX_SIZE              256U
-#define HC04_KD_MIN               0.05f      // 位置控制保留正阻尼
-#define HC04_KD_MAX               5.0f       // MIT Kd 编码上限
-#define HC04_SKY_KP_MAX           40.0f
-#define HC04_SKY_SPEED_MIN_RAD_S  1.0f
-#define HC04_SKY_SPEED_MAX_RAD_S  5.0f
+#define HC04_PERIOD_MS           2U
+#define HC04_FEEDBACK_MS         100U
+#define HC04_MODE_DELAY_MS       5U  // 等待电机应用新的控制模式
+#define HC04_DISPLAY_MS          350U
+#define HC04_PLOT_MS             60U   // 9600 波特率下与显示数据共用 USART3
+#define HC04_JUSTFLOAT_MS        50U   // 6 路，每帧 28 字节
+#define HC04_KEY_REARM_MS        100U  // 只发按下时，同一按键再次触发的最小间隔
+#define HC04_TEXT_KEY_IDLE_MS    20U   // 无换行的纯文本按键以串口空闲分隔
+#define HC04_RX_SIZE             256U
+#define HC04_KD_MIN              0.05f  // 位置控制保留正阻尼
+#define HC04_KD_MAX              5.0f   // MIT Kd 编码上限
+#define HC04_SKY_KP_MAX          40.0f
+#define HC04_SKY_SPEED_MIN_RAD_S 1.0f
+#define HC04_SKY_SPEED_MAX_RAD_S 5.0f
 
 typedef enum
 {
@@ -95,19 +95,28 @@ typedef struct
 
 static Hc04_Dm_t dm_profiles[] = {
     [HC04_SKY_DM] = {
-        .name = "SKY DM", .bus = SKY_ARM_DM_CAN, .id = SKY_ARM_DM_ID, .model_id = DM4310_ID,
+        .name        = "SKY DM",
+        .bus         = SKY_ARM_DM_CAN,
+        .id          = SKY_ARM_DM_ID,
+        .model_id    = DM4310_ID,
         .feedback_id = DMReturn_ID,
-        .kp = SKY_ARM_DM_MIT_KP, .kd = SKY_ARM_DM_MIT_KD, .kp_max = HC04_SKY_KP_MAX,
+        .kp          = SKY_ARM_DM_MIT_KP,
+        .kd          = SKY_ARM_DM_MIT_KD,
+        .kp_max      = HC04_SKY_KP_MAX,
     },
     [HC04_GROUND_DM] = {
-        .name = "GROUND DM", .bus = GROUND_CAN, .id = GROUND_ID, .model_id = DM4340p1_ID,
+        .name        = "GROUND DM",
+        .bus         = GROUND_CAN,
+        .id          = GROUND_ID,
+        .model_id    = DM4340p1_ID,
         .feedback_id = DMReturn_ID,
-        .kp = GROUND_KP, .kd = GROUND_MIT_KD,
+        .kp          = GROUND_KP,
+        .kd          = GROUND_MIT_KD,
     },
 };
 
 static Hc04_Dji_t m3508;
-static uint8_t lift_id = LIFT2_ID;              // 与遥控共用二级抬升电调 ID
+static uint8_t lift_id = LIFT2_ID;  // 与遥控共用二级抬升电调 ID
 static bool lift_requested;
 
 static bool initialized;
@@ -119,7 +128,7 @@ static uint32_t control_ms;
 static uint32_t display_ms;
 static uint32_t plot_ms;
 static Hc04_Profile_e plot_profile = HC04_PROFILE_COUNT;
-static const char *status = "READY";
+static const char *status          = "READY";
 
 static uint8_t rx[HC04_RX_SIZE];
 static volatile uint16_t rx_read;
@@ -152,7 +161,7 @@ BSP_Status hc04_set_dm(BSP_CAN_Bus_e bus, uint32_t id)
         return BSP_INVALID_ARGUMENT;
     }
     dm_profiles[HC04_GROUND_DM].bus = bus;
-    dm_profiles[HC04_GROUND_DM].id = id;
+    dm_profiles[HC04_GROUND_DM].id  = id;
     return BSP_OK;
 }
 
@@ -241,7 +250,7 @@ static void hc04_uart_rx(const uint8_t *data, uint16_t length)
 {
     if (data == NULL)
     {
-        rx_error = true;
+        rx_error         = true;
         rx_needs_restart = true;
         return;
     }
@@ -254,7 +263,7 @@ static void hc04_uart_rx(const uint8_t *data, uint16_t length)
             break;
         }
         rx[rx_write] = data[i];
-        rx_write = next;
+        rx_write     = next;
         rx_bytes++;
     }
 }
@@ -348,16 +357,16 @@ static void hc04_read_dji(Hc04_Dji_t *dji, uint32_t now)
     if (frames != dji->frames)
     {
         dji->frames = frames;
-        dji->rx_ms = now;
+        dji->rx_ms  = now;
     }
 }
 
 static void hc04_stop_dm(Hc04_Dm_t *dm, const char *reason)
 {
-    dm->moving = false;
+    dm->moving  = false;
     dm->forward = false;
-    dm->state = HC04_DM_STOPPING;
-    status = reason;
+    dm->state   = HC04_DM_STOPPING;
+    status      = reason;
 }
 
 static void hc04_toggle_enable(Hc04_Dm_t *dm, bool sky)
@@ -387,12 +396,12 @@ static void hc04_toggle_enable(Hc04_Dm_t *dm, bool sky)
         return;
     }
 
-    dm->mode_sent = false;
+    dm->mode_sent             = false;
     dm->feedback_id_requested = false;
-    dm->moving = false;
-    dm->forward = false;
-    dm->state = HC04_DM_PREPARE;
-    status = "DM ENABLING";
+    dm->moving                = false;
+    dm->forward               = false;
+    dm->state                 = HC04_DM_PREPARE;
+    status                    = "DM ENABLING";
 }
 
 static void hc04_start_motion(Hc04_Dm_t *dm, bool motor_disabled)
@@ -412,7 +421,7 @@ static void hc04_toggle_motion(Hc04_Dm_t *dm)
         return;
     }
     dm->forward = !dm->forward;
-    dm->moving = true;
+    dm->moving  = true;
     if (dm->state == HC04_DM_RUNNING)
     {
         DM_Motor_msg feedback;
@@ -439,8 +448,8 @@ static void hc04_key(uint8_t key, const char *event, uint32_t now)
     }
     pressed |= mask;
     key_down_ms[key] = now;
-    last_key = key;
-    display_ms = now - HC04_DISPLAY_MS;
+    last_key         = key;
+    display_ms       = now - HC04_DISPLAY_MS;
     switch (key)
     {
         case 1U:
@@ -468,7 +477,7 @@ static void hc04_key(uint8_t key, const char *event, uint32_t now)
                 break;
             }
             lift_requested = true;
-            status = "LIFT LEVEL 3";
+            status         = "LIFT LEVEL 3";
             break;
         default:
             break;
@@ -482,7 +491,7 @@ static void hc04_slider(uint8_t slider, float value)
         return;
     }
 
-    Hc04_Dm_t *dm = &dm_profiles[selected];
+    Hc04_Dm_t *dm     = &dm_profiles[selected];
     const float scale = value / 100.0f;
     switch (slider)
     {
@@ -519,14 +528,14 @@ static void hc04_parse(uint32_t now)
     {
         return;
     }
-    *index++ = '\0';
+    *index++    = '\0';
     char *value = strchr(index, ',');
     if (value == NULL)
     {
         return;
     }
-    *value++ = '\0';
-    bool is_key = hc04_field_is(packet, "key") || hc04_field_is(packet, "k");
+    *value++       = '\0';
+    bool is_key    = hc04_field_is(packet, "key") || hc04_field_is(packet, "k");
     bool is_slider = hc04_field_is(packet, "slider") || hc04_field_is(packet, "s");
     char *end;
     if (is_key)
@@ -587,7 +596,7 @@ static void hc04_finish_text_key(uint32_t now)
     {
         hc04_key((uint8_t)(text_key - '0'), "d", now);
     }
-    text_key = '\0';
+    text_key     = '\0';
     text_invalid = false;
 }
 
@@ -599,11 +608,11 @@ static void hc04_receive(uint32_t now)
         __disable_irq();
         if (rx_error)
         {
-            rx_read = rx_write;
+            rx_read  = rx_write;
             rx_error = false;
             __set_PRIMASK(mask);
-            packet_open = false;
-            text_key = '\0';
+            packet_open  = false;
+            text_key     = '\0';
             text_invalid = false;
             if (lift_requested)
             {
@@ -611,7 +620,7 @@ static void hc04_receive(uint32_t now)
                 lift_requested = false;
             }
             pressed = 0U;
-            status = "UART ERROR";
+            status  = "UART ERROR";
             return;
         }
         if (rx_read == rx_write)
@@ -624,21 +633,21 @@ static void hc04_receive(uint32_t now)
             return;
         }
         char byte = (char)rx[rx_read];
-        rx_read = (uint16_t)((rx_read + 1U) % HC04_RX_SIZE);
+        rx_read   = (uint16_t)((rx_read + 1U) % HC04_RX_SIZE);
         __set_PRIMASK(mask);
 
         if (byte == '[')
         {
-            text_key = '\0';
-            text_invalid = false;
-            packet_open = true;
+            text_key       = '\0';
+            text_invalid   = false;
+            packet_open    = true;
             packet_invalid = false;
-            packet_size = 0U;
+            packet_size    = 0U;
         }
         else if (packet_open && (byte == ']'))
         {
             packet[packet_size] = '\0';
-            packet_open = false;
+            packet_open         = false;
             if (!packet_invalid)
             {
                 hc04_parse(now);
@@ -687,12 +696,12 @@ static void hc04_prepare_dm(Hc04_Dm_t *dm, uint32_t now)
         if (result == BSP_CAN_OK)
         {
             dm->mode_sent = true;
-            dm->state_ms = now;
+            dm->state_ms  = now;
         }
         else if (result != BSP_CAN_BUSY)
         {
             dm->state = HC04_DM_OFF;
-            status = "DM MODE ERROR";
+            status    = "DM MODE ERROR";
         }
         return;
     }
@@ -709,16 +718,16 @@ static void hc04_prepare_dm(Hc04_Dm_t *dm, uint32_t now)
     else if (result != BSP_CAN_BUSY)
     {
         dm->state = HC04_DM_OFF;
-        status = "DM START ERROR";
+        status    = "DM START ERROR";
     }
 }
 
 static BSP_CAN_Status_e hc04_run_ground(Hc04_Dm_t *dm, const DM_Motor_msg *feedback, uint32_t now)
 {
-    const float closed = (GROUND_DIR > 0) ? GROUND_MAX : GROUND_MIN;
-    const float target = dm->moving ? (dm->forward ? closed : GROUND_ZERO) : dm->hold_rad;
+    const float closed     = (GROUND_DIR > 0) ? GROUND_MAX : GROUND_MIN;
+    const float target     = dm->moving ? (dm->forward ? closed : GROUND_ZERO) : dm->hold_rad;
     const uint32_t elapsed = now - dm->command_ms;
-    dm->command_ms = now;
+    dm->command_ms         = now;
     return ground_dm_step(dm->bus, dm->id, feedback, target, GROUND_MAX_SPEED, elapsed, &dm->reference_rad);
 }
 
@@ -748,7 +757,7 @@ static void hc04_run_dm(Hc04_Dm_t *dm, bool sky, uint32_t now)
     {
         /* 模式写入未带回反馈 ID 时，另读一次 MST_ID。使能帧已经发出。 */
         const BSP_CAN_Status_e result = CAN_Motor_DM_Read_Reg(dm->bus, dm->id, DM_REG_MST_ID);
-        dm->feedback_id_requested = (result != BSP_CAN_BUSY);
+        dm->feedback_id_requested     = (result != BSP_CAN_BUSY);
     }
     if (!has_feedback || !isfinite(feedback.position_rad) || (feedback.ERR > 1U))
     {
@@ -763,9 +772,9 @@ static void hc04_run_dm(Hc04_Dm_t *dm, bool sky, uint32_t now)
     if (dm->state == HC04_DM_WAIT_POSITION)
     {
         dm->reference_rad = feedback.position_rad;
-        dm->hold_rad = feedback.position_rad;
-        dm->command_ms = now;
-        dm->state = HC04_DM_RUNNING;
+        dm->hold_rad      = feedback.position_rad;
+        dm->command_ms    = now;
+        dm->state         = HC04_DM_RUNNING;
         if (dm->moving)
         {
             hc04_start_motion(dm, feedback.ERR == 0U);
@@ -812,7 +821,7 @@ static void hc04_run_lift(uint32_t now)
     {
         second_lift_stop();
         lift_requested = false;
-        status = "M3508 NO FEEDBACK";
+        status         = "M3508 NO FEEDBACK";
         return;
     }
 
@@ -829,16 +838,16 @@ static void hc04_display(uint32_t now)
     const Hc04_Dm_t *dm = &dm_profiles[selected];
     DM_Motor_msg feedback;
     const bool has_feedback = hc04_read_dm(dm, &feedback);
-    const bool enabled = (dm->state == HC04_DM_RUNNING) && has_feedback && (feedback.ERR == 1U);
-    const float speed = (selected == HC04_SKY_DM) ? sky_dm_get_speed_limit() : GROUND_MAX_SPEED;
-    const int size = snprintf(tx, sizeof(tx),
-                              "[d-c]\r\n[d,0,0,%s %s]\r\n[d,0,20,%s]\r\n"
-                              "[d,0,40,K%u RX%lu %s]\r\n[d,0,60,P%.2f D%.2f V%.2f]\r\n"
-                              "[d,0,80,PV %+.3f rad]\r\n[d,0,100,OUT %+.2f Nm]\r\n",
-                              dm->name, enabled ? "ON" : "OFF",
+    const bool enabled      = (dm->state == HC04_DM_RUNNING) && has_feedback && (feedback.ERR == 1U);
+    const float speed       = (selected == HC04_SKY_DM) ? sky_dm_get_speed_limit() : GROUND_MAX_SPEED;
+    const int size          = snprintf(tx, sizeof(tx),
+                                       "[d-c]\r\n[d,0,0,%s %s]\r\n[d,0,20,%s]\r\n"
+                                                "[d,0,40,K%u RX%lu %s]\r\n[d,0,60,P%.2f D%.2f V%.2f]\r\n"
+                                                "[d,0,80,PV %+.3f rad]\r\n[d,0,100,OUT %+.2f Nm]\r\n",
+                                       dm->name, enabled ? "ON" : "OFF",
                               has_feedback ? "CAN RX OK" : "CAN NO RX",
-                              (unsigned int)last_key, (unsigned long)rx_bytes, status,
-                              (double)dm->kp, (double)dm->kd, (double)speed,
+                                       (unsigned int)last_key, (unsigned long)rx_bytes, status,
+                                       (double)dm->kp, (double)dm->kd, (double)speed,
                               has_feedback ? (double)feedback.position_rad : 0.0,
                               has_feedback ? (double)feedback.torque_nm : 0.0);
     if (hc04_start_tx(size))
@@ -858,7 +867,7 @@ static void hc04_plot(uint32_t now)
         if (hc04_start_tx(snprintf(tx, sizeof(tx), "[p-c]\r\n")))
         {
             plot_profile = selected;
-            plot_ms = now;
+            plot_ms      = now;
         }
         return;
     }
@@ -874,8 +883,8 @@ static void hc04_plot(uint32_t now)
         return;
     }
     if (hc04_start_tx(snprintf(tx, sizeof(tx), "[p,%.3f,%.3f,%.3f]\r\n",
-                              (double)dm->reference_rad, (double)feedback.position_rad,
-                              (double)feedback.torque_nm)))
+                               (double)dm->reference_rad, (double)feedback.position_rad,
+                               (double)feedback.torque_nm)))
     {
         plot_ms = now;
     }
@@ -902,7 +911,7 @@ static void hc04_justfloat_plot(uint32_t now)
         dm->reference_rad - feedback.position_rad,
         dm->reference_rad
     };
-    static const uint8_t tail[] = {0x00U, 0x00U, 0x80U, 0x7FU};
+    static const uint8_t tail[] = { 0x00U, 0x00U, 0x80U, 0x7FU };
     _Static_assert(sizeof(float) == 4U, "JustFloat requires float32");
 
     memcpy(tx, channels, sizeof(channels));

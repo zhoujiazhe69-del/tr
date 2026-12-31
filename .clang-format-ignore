@@ -1,0 +1,11 @@
+# CubeMX 生成代码和第三方库
+boards/*/Core/**
+boards/*/Drivers/**
+boards/*/FreeRTOS/**
+boards/*/Middlewares/**
+boards/*/USB_DEVICE/**
+
+# 构建产物、旧 BSP 和机械臂占位目录
+build/**
+User/BSP/**
+User/Control/Arm/**

@@ -3,7 +3,6 @@
 
 #include <stdint.h>
 
-
 enum PID_MODE
 {
     PID_POSITION = 1U,
@@ -14,25 +13,25 @@ enum PID_MODE
 /*---------------------------------------------------------------PID统一结构体---------------------------------------------------------------*/
 typedef struct
 {
-    uint8_t mode;                   //PID计算模式
+    uint8_t mode;  // PID计算模式
 
-    float kp;                       //比例系数
-    float ki;                       //积分系数
-    float kd;                       //微分系数
+    float kp;  // 比例系数
+    float ki;  // 积分系数
+    float kd;  // 微分系数
 
-    float set;                      //目标值
-    float get;                      //反馈值
-    float out;                      //PID总输出
+    float set;  // 目标值
+    float get;  // 反馈值
+    float out;  // PID总输出
 
-    float pout;                     //比例项输出
-    float iout;                     //积分项输出
-    float dout;                     //微分项输出
+    float pout;  // 比例项输出
+    float iout;  // 积分项输出
+    float dout;  // 微分项输出
 
-    float max_out;                  //总输出限幅
-    float max_iout;                 //积分输出限幅
+    float max_out;   // 总输出限幅
+    float max_iout;  // 积分输出限幅
 
-    float err[3];                   //当前、上次、上上次误差
-    float dbuf[3];                  //微分项缓存
+    float err[3];   // 当前、上次、上上次误差
+    float dbuf[3];  // 微分项缓存
 } PID_t;
 
 /*--------------------------------------------------------------M2006电机PID组--------------------------------------------------------------*/

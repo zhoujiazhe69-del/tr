@@ -116,7 +116,7 @@ BSP_CAN_Status_e BSP_CAN_PortStart(BSP_CAN_Bus_e can_bus)
         return BSP_CAN_INVALID_ARGUMENT;
     }
 
-    /*未命中专用过滤器的标准帧进入FIFO0，扩展帧和远程帧直接丢弃*/
+    /* 未命中专用过滤器的标准帧进入FIFO0，扩展帧和远程帧直接丢弃 */
     if (HAL_FDCAN_ConfigGlobalFilter(hfdcan,
                                      FDCAN_ACCEPT_IN_RX_FIFO0,
                                      FDCAN_REJECT,
@@ -131,7 +131,7 @@ BSP_CAN_Status_e BSP_CAN_PortStart(BSP_CAN_Bus_e can_bus)
         return BSP_CAN_ERROR;
     }
 
-    /*使能FIFO0新报文中断，收到报文后进入HAL_FDCAN_RxFifo0Callback*/
+    /* 使能FIFO0新报文中断，收到报文后进入HAL_FDCAN_RxFifo0Callback */
     if (HAL_FDCAN_ActivateNotification(hfdcan, FDCAN_IT_RX_FIFO0_NEW_MESSAGE, 0U) != HAL_OK)
     {
         return BSP_CAN_ERROR;
@@ -144,7 +144,7 @@ BSP_CAN_Status_e BSP_CAN_PortStart(BSP_CAN_Bus_e can_bus)
 BSP_CAN_Status_e BSP_CAN_PortSend(BSP_CAN_Bus_e can_bus, const BSP_CAN_Frame_t *send_message)
 {
     FDCAN_HandleTypeDef *hfdcan;
-    FDCAN_TxHeaderTypeDef can_tx_message = {0};
+    FDCAN_TxHeaderTypeDef can_tx_message = { 0 };
 
     if ((send_message == NULL) ||
         (send_message->id > BSP_CAN_STANDARD_ID_MAX) ||
@@ -195,7 +195,7 @@ void HAL_FDCAN_RxFifo0Callback(FDCAN_HandleTypeDef *hfdcan, uint32_t RxFifo0ITs)
         return;
     }
 
-    /*根据HAL回调传入的句柄判断报文来自哪一路逻辑CAN*/
+    /* 根据HAL回调传入的句柄判断报文来自哪一路逻辑CAN */
     if (hfdcan == &hfdcan1)
     {
         can_bus = BSP_CAN_BUS_1;
@@ -213,7 +213,7 @@ void HAL_FDCAN_RxFifo0Callback(FDCAN_HandleTypeDef *hfdcan, uint32_t RxFifo0ITs)
         return;
     }
 
-    /*一次中断可能积累多条报文，循环读取直到FIFO0为空*/
+    /* 一次中断可能积累多条报文，循环读取直到FIFO0为空 */
     while (HAL_FDCAN_GetRxFifoFillLevel(hfdcan, FDCAN_RX_FIFO0) > 0U)
     {
         memset(&receive_message, 0, sizeof(receive_message));

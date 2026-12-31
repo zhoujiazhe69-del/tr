@@ -13,5 +13,4 @@ extern TaskHandle_t arm_task_handle;
 extern TaskHandle_t motor_tx_task_handle;
 extern TaskHandle_t debug_task_handle;
 
-
 #endif

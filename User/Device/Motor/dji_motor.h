@@ -6,9 +6,9 @@
 #include "bsp_can.h"
 #include "pid.h"
 
-#define M2006_OUTPUT_MAX                10000.0f                //M2006最大驱动电流
-#define M3508_OUTPUT_MAX                16384.0f                //M3508最大驱动电流
-#define GM6020_OUTPUT_MAX               25000.0f                //GM6020最大驱动电压
+#define M2006_OUTPUT_MAX  10000.0f  // M2006最大驱动电流
+#define M3508_OUTPUT_MAX  16384.0f  // M3508最大驱动电流
+#define GM6020_OUTPUT_MAX 25000.0f  // GM6020最大驱动电压
 
 typedef enum
 {
@@ -21,31 +21,31 @@ typedef enum
 {
     SPEED_CONTROL = 0U,
     ANGLE_CONTROL,
-    ZERO_OUTPUT                        //发送零输出，仍建立反馈映射
+    ZERO_OUTPUT  // 发送零输出，仍建立反馈映射
 } DJI_Control_Mode_e;
 
 /*---------------------------------------------------------------DJI电机统一结构体---------------------------------------------------------------*/
 typedef struct
 {
-    DJI_Motor_Type_e motor_type;        //电机型号
-    uint8_t motor_id;                   //电机逻辑ID
+    DJI_Motor_Type_e motor_type;  // 电机型号
+    uint8_t motor_id;             // 电机逻辑ID
 
-    uint16_t ecd;                       //当前机械角度，范围0~8191
-    uint16_t last_ecd;                  //上一次机械角度
-    int32_t total_ecd;                  //累计机械角度
-    int16_t speed;                      //反馈转速
-    int16_t current;                    //反馈电流或转矩电流
-    uint8_t temperature;                //电机温度
-    uint8_t error_code;                 //M2006错误码
-    uint8_t first_receive;              //首次接收标志
-    uint32_t feedback_count;             //已解析的反馈帧数，用于判断反馈是否更新
+    uint16_t ecd;             // 当前机械角度，范围0~8191
+    uint16_t last_ecd;        // 上一次机械角度
+    int32_t total_ecd;        // 累计机械角度
+    int16_t speed;            // 反馈转速
+    int16_t current;          // 反馈电流或转矩电流
+    uint8_t temperature;      // 电机温度
+    uint8_t error_code;       // M2006错误码
+    uint8_t first_receive;    // 首次接收标志
+    uint32_t feedback_count;  // 已解析的反馈帧数，用于判断反馈是否更新
 
-    int16_t target_speed;               //目标转速
-    int32_t target_ecd;                 //目标累计角度
-    int16_t current_out;                //最终发送输出
+    int16_t target_speed;  // 目标转速
+    int32_t target_ecd;    // 目标累计角度
+    int16_t current_out;   // 最终发送输出
 
-    PID_t *speed_pid;                   //对应电机的速度环PID
-    PID_t *angle_pid;                   //对应电机的位置环PID
+    PID_t *speed_pid;  // 对应电机的速度环PID
+    PID_t *angle_pid;  // 对应电机的位置环PID
 } DJI_Motor_t;
 
 typedef struct

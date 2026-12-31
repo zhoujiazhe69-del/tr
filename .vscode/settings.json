@@ -1,7 +1,7 @@
 {
     "python.analysis.stubPath": "C:\\Users\\xie06\\.kendryte\\k230_canmv_pylance\\ccbe6ad0bc0a450e\\typings",
     "C_Cpp.errorSquiggles": "disabled",
-    "serialFlash.firmware": "build/f407-arm-remote/f407-arm-remote.hex",
+    "serialFlash.firmware": "build/f407-arm-box-auto-dm-can1/f407-arm-box-auto-dm-can1.hex",
     "serialFlash.port": "/dev/ttyUSB0",
     "serialFlash.resetMode": "dtr-low-rts-high"
 }

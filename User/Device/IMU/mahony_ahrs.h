@@ -16,6 +16,6 @@ bool MahonyAHRS_Update(mahony_ahrs_t *ahrs,
                        float accel_x, float accel_y, float accel_z,
                        float dt, float accel_weight);
 void MahonyAHRS_GetEulerRadians(const mahony_ahrs_t *ahrs,
-                               float *roll, float *pitch, float *yaw);
+                                float *roll, float *pitch, float *yaw);
 
 #endif

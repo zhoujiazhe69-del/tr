@@ -3,6 +3,8 @@
 
 #include "dm_motor.h"
 
+#define ARM_DM_FEEDBACK_MS 100U  // 使能反馈有效时间，ms
+
 typedef struct
 {
     BSP_CAN_Bus_e bus;

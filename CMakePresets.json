@@ -42,6 +42,22 @@
             }
         },
         {
+            "name": "f407-arm-box-auto",
+            "inherits": "f407-debug",
+            "cacheVariables": {
+                "ARM_BOX_AUTO_TEST": "ON",
+                "ARM_REMOTE_TEST": "OFF",
+                "HC04_TUNING": "OFF"
+            }
+        },
+        {
+            "name": "f407-arm-box-auto-dm-can1",
+            "inherits": "f407-arm-box-auto",
+            "cacheVariables": {
+                "ARM_DM_ON_CAN1": "ON"
+            }
+        },
+        {
             "name": "f407-arm-remote",
             "inherits": "f407-debug",
             "cacheVariables": {
@@ -69,6 +85,14 @@
         }
     ],
     "buildPresets": [
+        {
+            "name": "f407-arm-box-auto-dm-can1",
+            "configurePreset": "f407-arm-box-auto-dm-can1"
+        },
+        {
+            "name": "f407-arm-box-auto",
+            "configurePreset": "f407-arm-box-auto"
+        },
         {
             "name": "f407-arm-remote",
             "configurePreset": "f407-arm-remote"

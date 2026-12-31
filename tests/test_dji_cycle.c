@@ -17,7 +17,7 @@ BSP_CAN_Status_e BSP_CAN_RegisterRxCallback(BSP_CAN_Bus_e bus, BSP_CAN_RxCallbac
 BSP_CAN_Status_e BSP_CAN_Send(BSP_CAN_Bus_e bus, const BSP_CAN_Frame_t *frame)
 {
     assert(calls < 8U && frame->length == 8U);
-    buses[calls] = bus;
+    buses[calls]  = bus;
     sent[calls++] = *frame;
     return (calls == 1U) ? first_status : BSP_CAN_OK;
 }
@@ -75,7 +75,7 @@ int main(void)
     assert(output(0, 0) == 0 && output(0, 1) == 0);
 
     /* CAN 忙时仍处理其他组，空周期不补发。 */
-    calls = 0U;
+    calls        = 0U;
     first_status = BSP_CAN_BUSY;
     DJI_Motor_BeginCycle();
     CAN1_Send_DJI_Motor(&motor_3508.ID1, SPEED_CONTROL);

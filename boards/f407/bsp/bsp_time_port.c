@@ -1,7 +1,7 @@
 #include "bsp_time.h"
 #include "main.h"
 
-#define BSP_TIME_DELAY_CHUNK_US         1000U                   //分段计算，避免长延时的周期数溢出
+#define BSP_TIME_DELAY_CHUNK_US 1000U  // 分段计算，避免长延时的周期数溢出
 
 /*---------------------------------------------------------------初始化周期计数---------------------------------------------------------------*/
 void BSP_TimeInit(void)
@@ -25,8 +25,8 @@ void BSP_DelayUs(uint32_t delay_us)
     while (delay_us > 0U)
     {
         uint32_t chunk_us = (delay_us > BSP_TIME_DELAY_CHUNK_US) ? BSP_TIME_DELAY_CHUNK_US : delay_us;
-        uint32_t cycles = (uint32_t)(((uint64_t)SystemCoreClock * chunk_us) / 1000000ULL);
-        uint32_t start = DWT->CYCCNT;
+        uint32_t cycles   = (uint32_t)(((uint64_t)SystemCoreClock * chunk_us) / 1000000ULL);
+        uint32_t start    = DWT->CYCCNT;
 
         while ((uint32_t)(DWT->CYCCNT - start) < cycles)
         {

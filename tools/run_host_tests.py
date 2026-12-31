@@ -53,7 +53,8 @@ for name, definitions in lift_variants.items():
     subprocess.run(command + ["-lm", "-o", str(executable)], check=True)
     subprocess.run([str(executable)], check=True)
 
-remote_sources = ["tests/test_remote.c", "User/test/remote.c", "User/Device/Remote/remote_revice.c",
+remote_sources = ["tests/test_remote.c", "User/test/remote.c", "User/test/arm_linkage.c",
+                  "User/Device/Remote/remote_revice.c",
                   "User/Control/Chassis/chassis_control.c", "User/Lib/qmath.c",
                   "User/Device/Motor/dji_motor.c", "User/Alogorithm/pid.c"]
 remote_variants = {

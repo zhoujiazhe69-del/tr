@@ -5,20 +5,26 @@
 #include "board_config.h"
 #include "uart_test_backend.h"
 
-const Board_Config_t board_config = {.remote_uart_available = true};
+const Board_Config_t board_config = { .remote_uart_available = true };
 static uint8_t received[128];
 static unsigned int receive_count;
 static unsigned int errors;
 static void receiver(const uint8_t *data, uint16_t length)
 {
-    if (data == NULL) { assert(length == 0U); errors++; return; }
+    if (data == NULL)
+    {
+        assert(length == 0U);
+        errors++;
+        return;
+    }
     assert(receive_count + length <= sizeof(received));
     memcpy(received + receive_count, data, length);
     receive_count += length;
 }
 static void other_receiver(const uint8_t *data, uint16_t length)
 {
-    (void)data; (void)length;
+    (void)data;
+    (void)length;
     assert(0);
 }
 
@@ -38,15 +44,24 @@ int main(void)
     assert(TestUART_GetStartCount() == 2U);
 
     uint8_t *dma_buffer = TestUART_GetDmaBuffer();
-    for (unsigned int i = 0; i < 64U; i++) dma_buffer[i] = (uint8_t)i;
+    for (unsigned int i = 0; i < 64U; i++)
+    {
+        dma_buffer[i] = (uint8_t)i;
+    }
     TestUART_OtherReceiveEvent(20U);
     assert(receive_count == 0U);
     TestUART_ReceiveEvent(60U);
     assert(receive_count == 60U);
-    for (unsigned int i = 0; i < 4U; i++) dma_buffer[i] = (uint8_t)(64U + i);
+    for (unsigned int i = 0; i < 4U; i++)
+    {
+        dma_buffer[i] = (uint8_t)(64U + i);
+    }
     TestUART_ReceiveEvent(4U);
     assert(receive_count == 68U);
-    for (unsigned int i = 0; i < 68U; i++) assert(received[i] == i);
+    for (unsigned int i = 0; i < 68U; i++)
+    {
+        assert(received[i] == i);
+    }
     TestUART_ReceiveEvent(4U);
     assert(receive_count == 68U);
 
@@ -61,6 +76,9 @@ int main(void)
     TestUART_ReceiveEvent(64U);
     TestUART_ReceiveEvent(2U);
     assert(receive_count == 66U);
-    for (unsigned int i = 0; i < receive_count; i++) assert(received[i] == 0xAB);
+    for (unsigned int i = 0; i < receive_count; i++)
+    {
+        assert(received[i] == 0xAB);
+    }
     puts("UART DMA reception, wraparound and restart checks passed");
 }

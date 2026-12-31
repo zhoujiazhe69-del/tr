@@ -7,18 +7,18 @@
 #include <math.h>
 #include <string.h>
 
-uint8_t DM_Start_Cmd[8]       = {0xFFU, 0xFFU, 0xFFU, 0xFFU, 0xFFU, 0xFFU, 0xFFU, 0xFCU}; //起始帧
-uint8_t DM_Stop_Cmd[8]        = {0xFFU, 0xFFU, 0xFFU, 0xFFU, 0xFFU, 0xFFU, 0xFFU, 0xFDU}; //停止帧
-uint8_t DM_Save_Zone_Cmd[8]   = {0xFFU, 0xFFU, 0xFFU, 0xFFU, 0xFFU, 0xFFU, 0xFFU, 0xFEU}; //保存参数帧
-uint8_t DM_Clear_Error_Cmd[8] = {0xFFU, 0xFFU, 0xFFU, 0xFFU, 0xFFU, 0xFFU, 0xFFU, 0xFBU}; //清除错误帧
+uint8_t DM_Start_Cmd[8]       = { 0xFFU, 0xFFU, 0xFFU, 0xFFU, 0xFFU, 0xFFU, 0xFFU, 0xFCU };  // 起始帧
+uint8_t DM_Stop_Cmd[8]        = { 0xFFU, 0xFFU, 0xFFU, 0xFFU, 0xFFU, 0xFFU, 0xFFU, 0xFDU };  // 停止帧
+uint8_t DM_Save_Zone_Cmd[8]   = { 0xFFU, 0xFFU, 0xFFU, 0xFFU, 0xFFU, 0xFFU, 0xFFU, 0xFEU };  // 保存参数帧
+uint8_t DM_Clear_Error_Cmd[8] = { 0xFFU, 0xFFU, 0xFFU, 0xFFU, 0xFFU, 0xFFU, 0xFFU, 0xFBU };  // 清除错误帧
 
 DM_Motor dm_motor;
 
 /* 达妙 SDK 的型号量程表：https://github.com/dmBots/motor-sdk
  * 沿用本工程 DM4340 的 12.5 / 10 / 28；改过电机内部量程时同步此处。 */
-static const DM_MIT_Config_t dm4340_config = {12.5f, 10.0f, 28.0f};
-static const DM_MIT_Config_t dm10010l_config = {12.5f, 25.0f, 200.0f};
-static const DM_MIT_Config_t dm4310_config = {12.5f, 30.0f, 10.0f};
+static const DM_MIT_Config_t dm4340_config   = { 12.5f, 10.0f, 28.0f };
+static const DM_MIT_Config_t dm10010l_config = { 12.5f, 25.0f, 200.0f };
+static const DM_MIT_Config_t dm4310_config   = { 12.5f, 30.0f, 10.0f };
 static const DM_MIT_Config_t *dm_bus_configs[BSP_CAN_BUS_COUNT][DM4310_ID + 1U];
 static uint16_t dm_feedback_ids[BSP_CAN_BUS_COUNT][DM4310_ID + 1U];
 
@@ -42,11 +42,16 @@ static DM_Motor_msg *DM_Motor_Find(DM_Motor *motors, uint32_t motor_id)
 {
     switch (motor_id)
     {
-        case DM4340p1_ID: return &motors->DM4340p1_ID1;
-        case DM4340p2_ID: return &motors->DM4340p2_ID3;
-        case DM10010L_ID: return &motors->DM10010L_ID2;
-        case DM4310_ID: return &motors->DM4310_ID4;
-        default: return NULL;
+        case DM4340p1_ID:
+            return &motors->DM4340p1_ID1;
+        case DM4340p2_ID:
+            return &motors->DM4340p2_ID3;
+        case DM10010L_ID:
+            return &motors->DM10010L_ID2;
+        case DM4310_ID:
+            return &motors->DM4310_ID4;
+        default:
+            return NULL;
     }
 }
 
@@ -58,13 +63,13 @@ BSP_CAN_Status_e DM_Motor_Set_Config(BSP_CAN_Bus_e can_bus, uint32_t motor_id, c
         return BSP_CAN_INVALID_ARGUMENT;
     }
     if ((config != NULL) && (!isfinite(config->p_max) || !isfinite(config->v_max) ||
-        !isfinite(config->t_max) || (config->p_max <= 0.0f) || (config->v_max <= 0.0f) || (config->t_max <= 0.0f)))
+                             !isfinite(config->t_max) || (config->p_max <= 0.0f) || (config->v_max <= 0.0f) || (config->t_max <= 0.0f)))
     {
         return BSP_CAN_INVALID_ARGUMENT;
     }
 
-    UBaseType_t interrupt_mask = taskENTER_CRITICAL_FROM_ISR();
-    dm_bus_configs[can_bus][motor_id] = config;
+    UBaseType_t interrupt_mask         = taskENTER_CRITICAL_FROM_ISR();
+    dm_bus_configs[can_bus][motor_id]  = config;
     dm_feedback_ids[can_bus][motor_id] = DMReturn_ID;
     if (motor->can_bus == can_bus)
     {
@@ -93,7 +98,7 @@ bool DM_Motor_Get_Feedback(BSP_CAN_Bus_e can_bus, uint32_t motor_id, DM_Motor_ms
 
     /* 两块板 CAN 中断优先级均为 5，保存/恢复屏蔽值也适用于调度器启动前。 */
     UBaseType_t interrupt_mask = taskENTER_CRITICAL_FROM_ISR();
-    *feedback = *motor;
+    *feedback                  = *motor;
     taskEXIT_CRITICAL_FROM_ISR(interrupt_mask);
     return feedback->received && (feedback->can_bus == can_bus);
 }
@@ -101,7 +106,7 @@ bool DM_Motor_Get_Feedback(BSP_CAN_Bus_e can_bus, uint32_t motor_id, DM_Motor_ms
 /*--------------------------------------------------------------发送一帧DM电机数据--------------------------------------------------------------*/
 static BSP_CAN_Status_e DM_CAN_Send_Frame(BSP_CAN_Bus_e can_bus, uint32_t send_id, const uint8_t send_data[8])
 {
-    BSP_CAN_Frame_t motor_tx_message = {0};
+    BSP_CAN_Frame_t motor_tx_message = { 0 };
 
     if (send_data == NULL)
     {
@@ -112,7 +117,7 @@ static BSP_CAN_Status_e DM_CAN_Send_Frame(BSP_CAN_Bus_e can_bus, uint32_t send_i
     motor_tx_message.length = 8U;
     memcpy(motor_tx_message.data, send_data, sizeof(motor_tx_message.data));
 
-    /*BSP内部负责选择hfdcan句柄、检查发送FIFO并构造FDCAN发送头*/
+    /* BSP内部负责选择hfdcan句柄、检查发送FIFO并构造FDCAN发送头 */
     return BSP_CAN_Send(can_bus, &motor_tx_message);
 }
 
@@ -140,7 +145,7 @@ uint16_t float_to_uint(float x, float x_min, float x_max, uint8_t bits)
 
 /*-----------------------------------------------------------达妙电机的不同控制模式---------------------------------------------------------*/
 BSP_CAN_Status_e CAN_Motor_DM_MIT(BSP_CAN_Bus_e can_bus, uint32_t ID,
-                               float p_des, float v_des, float kp, float kd, float t_ff)
+                                  float p_des, float v_des, float kp, float kd, float t_ff)
 {
     uint8_t send_data_DM[8];
 
@@ -190,7 +195,7 @@ BSP_CAN_Status_e CAN_Motor_DM_Speed(BSP_CAN_Bus_e can_bus, uint32_t id, float sp
     }
 
     /* 与达妙 SDK 一致，速度为小端 float，后四字节补零。 */
-    uint8_t data[8] = {0};
+    uint8_t data[8] = { 0 };
     memcpy(data, &speed_rad_s, sizeof(speed_rad_s));
     return DM_CAN_Send_Frame(can_bus, 0x200U + id, data);
 }
@@ -284,7 +289,7 @@ BSP_CAN_Status_e CAN_Motor_DM_Write_Reg(BSP_CAN_Bus_e can_bus, uint32_t motor_id
 
 void CAN_Motor_DM_Save_Reg(BSP_CAN_Bus_e can_bus, uint32_t motor_id)
 {
-    uint8_t send_data[8] = {0};
+    uint8_t send_data[8] = { 0 };
 
     send_data[0] = (uint8_t)(motor_id & 0xFFU);
     send_data[1] = (uint8_t)((motor_id >> 8) & 0xFFU);
@@ -313,27 +318,27 @@ void CAN_Motor_DM_Feedback_Update(BSP_CAN_Bus_e can_bus, DM_Motor *motor_data, c
     {
         return;
     }
-    uint8_t id = rx_data[0] & 0x0FU;
-    DM_Motor_msg *msg = DM_Motor_Find(motor_data, id);
+    uint8_t id                    = rx_data[0] & 0x0FU;
+    DM_Motor_msg *msg             = DM_Motor_Find(motor_data, id);
     const DM_MIT_Config_t *config = DM_Motor_Get_Bus_Config(can_bus, id);
     if ((msg == NULL) || (config == NULL))
     {
         return;
     }
 
-    msg->ID       = id;
-    msg->ERR      = (rx_data[0] >> 4) & 0x0FU;
-    msg->position = (int16_t)(((uint16_t)rx_data[1] << 8) | rx_data[2]);
-    msg->speed    = (int16_t)(((uint16_t)rx_data[3] << 4) | (rx_data[4] >> 4));
-    msg->torque   = (uint16_t)(((uint16_t)(rx_data[4] & 0x0FU) << 8) | rx_data[5]);
-    msg->T_Mos    = rx_data[6];
-    msg->T_Rotor  = rx_data[7];
+    msg->ID           = id;
+    msg->ERR          = (rx_data[0] >> 4) & 0x0FU;
+    msg->position     = (int16_t)(((uint16_t)rx_data[1] << 8) | rx_data[2]);
+    msg->speed        = (int16_t)(((uint16_t)rx_data[3] << 4) | (rx_data[4] >> 4));
+    msg->torque       = (uint16_t)(((uint16_t)(rx_data[4] & 0x0FU) << 8) | rx_data[5]);
+    msg->T_Mos        = rx_data[6];
+    msg->T_Rotor      = rx_data[7];
     msg->position_rad = (float)(uint16_t)msg->position * (2.0f * config->p_max) / 65535.0f - config->p_max;
-    msg->speed_rad_s = (float)msg->speed * (2.0f * config->v_max) / 4095.0f - config->v_max;
-    msg->torque_nm = (float)msg->torque * (2.0f * config->t_max) / 4095.0f - config->t_max;
-    msg->can_bus = can_bus;
-    msg->rx_ms = BSP_GetTickMs();
-    msg->received = true;
+    msg->speed_rad_s  = (float)msg->speed * (2.0f * config->v_max) / 4095.0f - config->v_max;
+    msg->torque_nm    = (float)msg->torque * (2.0f * config->t_max) / 4095.0f - config->t_max;
+    msg->can_bus      = can_bus;
+    msg->rx_ms        = BSP_GetTickMs();
+    msg->received     = true;
 }
 
 /*----------------------------------------------------------设置达妙电机各种参数-----------------------------------------------------------*/
@@ -507,7 +512,7 @@ static void DM_Motor_CAN_RxCallback(BSP_CAN_Bus_e can_bus, const BSP_CAN_Frame_t
     }
 
     const uint8_t *data = receive_message->data;
-    const uint8_t id = data[0] & 0x0FU;
+    const uint8_t id    = data[0] & 0x0FU;
     if (DM_Motor_Find(&dm_motor, id) == NULL)
     {
         return;

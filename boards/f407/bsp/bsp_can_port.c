@@ -1,8 +1,8 @@
 #include "bsp_can_port.h"
 #include "can.h"
 
-#define BSP_CAN_FILTER_SPLIT_BANK       14U                     //CAN1使用0~13，CAN2使用14~27
-#define BSP_CAN_FILTER_IDE_RTR_MASK     0x0006U                 //仅接受标准数据帧
+#define BSP_CAN_FILTER_SPLIT_BANK   14U      // CAN1使用0~13，CAN2使用14~27
+#define BSP_CAN_FILTER_IDE_RTR_MASK 0x0006U  // 仅接受标准数据帧
 
 /*----------------------------------------------------------逻辑CAN编号映射HAL句柄----------------------------------------------------------*/
 static CAN_HandleTypeDef *BSP_CAN_Get_Handle(BSP_CAN_Bus_e can_bus)
@@ -36,8 +36,8 @@ static BSP_CAN_Status_e BSP_CAN_Check_PortBus(BSP_CAN_Bus_e can_bus)
 /*---------------------------------------------------------------启动CAN总线---------------------------------------------------------------*/
 BSP_CAN_Status_e BSP_CAN_PortStart(BSP_CAN_Bus_e can_bus)
 {
-    BSP_CAN_Status_e status = BSP_CAN_Check_PortBus(can_bus);
-    CAN_FilterTypeDef filter = {0};
+    BSP_CAN_Status_e status  = BSP_CAN_Check_PortBus(can_bus);
+    CAN_FilterTypeDef filter = { 0 };
     CAN_HandleTypeDef *hcan;
     HAL_CAN_StateTypeDef state;
 
@@ -46,7 +46,7 @@ BSP_CAN_Status_e BSP_CAN_PortStart(BSP_CAN_Bus_e can_bus)
         return status;
     }
 
-    hcan = BSP_CAN_Get_Handle(can_bus);
+    hcan  = BSP_CAN_Get_Handle(can_bus);
     state = HAL_CAN_GetState(hcan);
     if (state == HAL_CAN_STATE_READY)
     {
@@ -88,8 +88,8 @@ BSP_CAN_Status_e BSP_CAN_PortStart(BSP_CAN_Bus_e can_bus)
 /*---------------------------------------------------------------发送CAN报文---------------------------------------------------------------*/
 BSP_CAN_Status_e BSP_CAN_PortSend(BSP_CAN_Bus_e can_bus, const BSP_CAN_Frame_t *frame)
 {
-    BSP_CAN_Status_e status = BSP_CAN_Check_PortBus(can_bus);
-    CAN_TxHeaderTypeDef header = {0};
+    BSP_CAN_Status_e status    = BSP_CAN_Check_PortBus(can_bus);
+    CAN_TxHeaderTypeDef header = { 0 };
     CAN_HandleTypeDef *hcan;
     uint32_t mailbox;
     uint32_t interrupt_mask;

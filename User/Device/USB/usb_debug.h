@@ -6,7 +6,6 @@
 
 #include <stddef.h>
 
-
 #define USB_DEBUG_TX_QUEUE_SIZE  1024U
 #define USB_DEBUG_TX_PACKET_SIZE 512U
 

@@ -1,25 +1,22 @@
 #include "freertos_start.h"
 #include "remote_revice.h"
 
-#define START_TASK_STACK       256U
-#define START_TASK_PRIORITY    1U
+#define START_TASK_STACK    256U
+#define START_TASK_PRIORITY 1U
 TaskHandle_t start_task_handle;
 static void StartTask(void *pvParameters);
 
-
-#define REMOTE_TASK_STACK      256U
-#define REMOTE_TASK_PRIORITY   4U
-#define REMOTE_TASK_PERIOD_MS  2U
+#define REMOTE_TASK_STACK     256U
+#define REMOTE_TASK_PRIORITY  4U
+#define REMOTE_TASK_PERIOD_MS 2U
 TaskHandle_t remote_task_handle;
 static void RemoteTask(void *pvParameters);
 
-
-#define IMU_TASK_STACK         512U
-#define IMU_TASK_PRIORITY      6U
-#define IMU_TASK_PERIOD_MS     1U
+#define IMU_TASK_STACK     512U
+#define IMU_TASK_PRIORITY  6U
+#define IMU_TASK_PERIOD_MS 1U
 TaskHandle_t imu_task_handle;
 static void ImuTask(void *pvParameters);
-
 
 #define CHASSIS_TASK_STACK     512U
 #define CHASSIS_TASK_PRIORITY  5U
@@ -27,24 +24,21 @@ static void ImuTask(void *pvParameters);
 TaskHandle_t chassis_task_handle;
 static void ChassisTask(void *pvParameters);
 
-
-#define ARM_TASK_STACK         512U
-#define ARM_TASK_PRIORITY      4U
-#define ARM_TASK_PERIOD_MS     5U
+#define ARM_TASK_STACK     512U
+#define ARM_TASK_PRIORITY  4U
+#define ARM_TASK_PERIOD_MS 5U
 TaskHandle_t arm_task_handle;
 static void ArmTask(void *pvParameters);
 
-
-#define MOTOR_TX_TASK_STACK       512U
-#define MOTOR_TX_TASK_PRIORITY    7U
-#define MOTOR_TX_TASK_PERIOD_MS   1U
+#define MOTOR_TX_TASK_STACK     512U
+#define MOTOR_TX_TASK_PRIORITY  7U
+#define MOTOR_TX_TASK_PERIOD_MS 1U
 TaskHandle_t motor_tx_task_handle;
 static void MotorTxTask(void *pvParameters);
 
-
-#define DEBUG_TASK_STACK       768U
-#define DEBUG_TASK_PRIORITY    1U
-#define DEBUG_TASK_PERIOD_MS   50U
+#define DEBUG_TASK_STACK     768U
+#define DEBUG_TASK_PRIORITY  1U
+#define DEBUG_TASK_PERIOD_MS 50U
 TaskHandle_t debug_task_handle;
 static void DebugTask(void *pvParameters);
 
@@ -111,7 +105,6 @@ static void StartTask(void *pvParameters)
     vTaskDelete(NULL);
 }
 
-
 static void RemoteTask(void *pvParameters)
 {
     TickType_t last_wake_time = xTaskGetTickCount();
@@ -121,10 +114,9 @@ static void RemoteTask(void *pvParameters)
     for (;;)
     {
         RC_Receive();
-        vTaskDelayUntil(&last_wake_time,pdMS_TO_TICKS(REMOTE_TASK_PERIOD_MS));
+        vTaskDelayUntil(&last_wake_time, pdMS_TO_TICKS(REMOTE_TASK_PERIOD_MS));
     }
 }
-
 
 static void ImuTask(void *pvParameters)
 {
@@ -134,10 +126,9 @@ static void ImuTask(void *pvParameters)
 
     for (;;)
     {
-        vTaskDelayUntil(&last_wake_time,pdMS_TO_TICKS(IMU_TASK_PERIOD_MS));
+        vTaskDelayUntil(&last_wake_time, pdMS_TO_TICKS(IMU_TASK_PERIOD_MS));
     }
 }
-
 
 static void ChassisTask(void *pvParameters)
 {
@@ -147,10 +138,9 @@ static void ChassisTask(void *pvParameters)
 
     for (;;)
     {
-        vTaskDelayUntil(&last_wake_time,pdMS_TO_TICKS(CHASSIS_TASK_PERIOD_MS));
+        vTaskDelayUntil(&last_wake_time, pdMS_TO_TICKS(CHASSIS_TASK_PERIOD_MS));
     }
 }
-
 
 static void ArmTask(void *pvParameters)
 {
@@ -160,10 +150,9 @@ static void ArmTask(void *pvParameters)
 
     for (;;)
     {
-        vTaskDelayUntil(&last_wake_time,pdMS_TO_TICKS(ARM_TASK_PERIOD_MS));
+        vTaskDelayUntil(&last_wake_time, pdMS_TO_TICKS(ARM_TASK_PERIOD_MS));
     }
 }
-
 
 static void MotorTxTask(void *pvParameters)
 {
@@ -173,10 +162,9 @@ static void MotorTxTask(void *pvParameters)
 
     for (;;)
     {
-        vTaskDelayUntil(&last_wake_time,pdMS_TO_TICKS(MOTOR_TX_TASK_PERIOD_MS));
+        vTaskDelayUntil(&last_wake_time, pdMS_TO_TICKS(MOTOR_TX_TASK_PERIOD_MS));
     }
 }
-
 
 static void DebugTask(void *pvParameters)
 {
@@ -186,7 +174,7 @@ static void DebugTask(void *pvParameters)
 
     for (;;)
     {
-        vTaskDelayUntil(&last_wake_time,pdMS_TO_TICKS(DEBUG_TASK_PERIOD_MS));
+        vTaskDelayUntil(&last_wake_time, pdMS_TO_TICKS(DEBUG_TASK_PERIOD_MS));
     }
 }
 

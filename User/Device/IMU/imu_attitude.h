@@ -5,12 +5,12 @@
 #include <stdint.h>
 #include "mahony_ahrs.h"
 
-#define IMU_ATTITUDE_OK                 0x00U
-#define IMU_ATTITUDE_NOT_READY          0x01U
-#define IMU_ATTITUDE_NOT_INITIALIZED    0xE0U
-#define IMU_ATTITUDE_CALIBRATION_ERROR  0xE1U
-#define IMU_ATTITUDE_TIMING_ERROR       0xE2U
-#define IMU_ATTITUDE_SENSOR_ERROR       0xE3U
+#define IMU_ATTITUDE_OK                0x00U
+#define IMU_ATTITUDE_NOT_READY         0x01U
+#define IMU_ATTITUDE_NOT_INITIALIZED   0xE0U
+#define IMU_ATTITUDE_CALIBRATION_ERROR 0xE1U
+#define IMU_ATTITUDE_TIMING_ERROR      0xE2U
+#define IMU_ATTITUDE_SENSOR_ERROR      0xE3U
 
 typedef struct
 {

@@ -2,9 +2,8 @@
 
 #include "bsp_time.h"
 
-#define ARM_DM_CONFIG_MS 5U
-#define ARM_DM_QUERY_DELAY_MS 20U
-#define ARM_DM_FEEDBACK_MS 100U
+#define ARM_DM_CONFIG_MS       5U
+#define ARM_DM_QUERY_DELAY_MS  20U
 #define ARM_DM_ENABLE_RETRY_MS 100U
 
 enum
@@ -38,7 +37,7 @@ static void arm_dm_step(Arm_Dm_t *dm)
             dm->status = CAN_Motor_DM_MIT(dm->bus, dm->id, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f);
             break;
         case ARM_DM_ENABLE:
-            dm->status = DM_Start(dm->bus, DM_Mode_MIT, dm->id);
+            dm->status            = DM_Start(dm->bus, DM_Mode_MIT, dm->id);
             dm->query_feedback_id = true;
             break;
     }
@@ -55,8 +54,8 @@ static void arm_dm_step(Arm_Dm_t *dm)
 
 BSP_CAN_Status_e arm_dm_init(Arm_Dm_t *dm)
 {
-    dm->step = ARM_DM_CONFIG;
-    dm->status = BSP_CAN_OK;
+    dm->step              = ARM_DM_CONFIG;
+    dm->status            = BSP_CAN_OK;
     dm->query_feedback_id = false;
     if (dm->id == 0U)
     {
@@ -101,8 +100,8 @@ bool arm_dm_enabled(Arm_Dm_t *dm, DM_Motor_msg *feedback)
         return false;
     }
     const bool received = DM_Motor_Get_Feedback(dm->bus, dm->id, feedback);
-    const uint32_t now = BSP_GetTickMs();
-    const bool fresh = received && (now - feedback->rx_ms < ARM_DM_FEEDBACK_MS);
+    const uint32_t now  = BSP_GetTickMs();
+    const bool fresh    = received && (now - feedback->rx_ms < ARM_DM_FEEDBACK_MS);
     if (fresh && (feedback->ERR == 1U))
     {
         return true;
@@ -113,13 +112,13 @@ bool arm_dm_enabled(Arm_Dm_t *dm, DM_Motor_msg *feedback)
         dm->status = DM_Start(dm->bus, DM_Mode_MIT, dm->id);
         if (dm->status == BSP_CAN_OK)
         {
-            dm->sent_ms = now;
+            dm->sent_ms           = now;
             dm->query_feedback_id = true;
         }
     }
     else if (!fresh && dm->query_feedback_id && (now - dm->sent_ms >= ARM_DM_QUERY_DELAY_MS))
     {
-        dm->status = CAN_Motor_DM_Read_Reg(dm->bus, dm->id, DM_REG_MST_ID);
+        dm->status            = CAN_Motor_DM_Read_Reg(dm->bus, dm->id, DM_REG_MST_ID);
         dm->query_feedback_id = (dm->status != BSP_CAN_OK);
     }
     else

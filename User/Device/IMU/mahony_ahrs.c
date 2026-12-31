@@ -53,7 +53,7 @@ void MahonyAHRS_Init(mahony_ahrs_t *ahrs, float kp)
     ahrs->q[1] = 0.0f;
     ahrs->q[2] = 0.0f;
     ahrs->q[3] = 0.0f;
-    ahrs->kp = (kp > 0.0f) ? kp : 0.0f;
+    ahrs->kp   = (kp > 0.0f) ? kp : 0.0f;
 }
 
 bool MahonyAHRS_SetEulerRadians(mahony_ahrs_t *ahrs, float roll, float pitch, float yaw)
@@ -73,15 +73,15 @@ bool MahonyAHRS_SetEulerRadians(mahony_ahrs_t *ahrs, float roll, float pitch, fl
         return false;
     }
 
-    half_roll = 0.5f * roll;
+    half_roll  = 0.5f * roll;
     half_pitch = 0.5f * pitch;
-    half_yaw = 0.5f * yaw;
-    cr = cosf(half_roll);
-    sr = sinf(half_roll);
-    cp = cosf(half_pitch);
-    sp = sinf(half_pitch);
-    cy = cosf(half_yaw);
-    sy = sinf(half_yaw);
+    half_yaw   = 0.5f * yaw;
+    cr         = cosf(half_roll);
+    sr         = sinf(half_roll);
+    cp         = cosf(half_pitch);
+    sp         = sinf(half_pitch);
+    cy         = cosf(half_yaw);
+    sy         = sinf(half_yaw);
 
     ahrs->q[0] = cr * cp * cy + sr * sp * sy;
     ahrs->q[1] = sr * cp * cy - cr * sp * sy;
@@ -115,7 +115,7 @@ bool MahonyAHRS_Update(mahony_ahrs_t *ahrs,
         return false;
     }
 
-    accel_weight = MahonyAHRS_Clamp(accel_weight, 0.0f, 1.0f);
+    accel_weight       = MahonyAHRS_Clamp(accel_weight, 0.0f, 1.0f);
     accel_norm_squared = accel_x * accel_x + accel_y * accel_y + accel_z * accel_z;
 
     if ((accel_weight > 0.0f) && (accel_norm_squared > MAHONY_MIN_NORM_SQUARED))
@@ -138,22 +138,22 @@ bool MahonyAHRS_Update(mahony_ahrs_t *ahrs,
         gyro_z += 2.0f * ahrs->kp * accel_weight * half_ez;
     }
 
-    q0 = ahrs->q[0];
-    q1 = ahrs->q[1];
-    q2 = ahrs->q[2];
-    q3 = ahrs->q[3];
+    q0      = ahrs->q[0];
+    q1      = ahrs->q[1];
+    q2      = ahrs->q[2];
+    q3      = ahrs->q[3];
     half_dt = 0.5f * dt;
 
     ahrs->q[0] += (-q1 * gyro_x - q2 * gyro_y - q3 * gyro_z) * half_dt;
-    ahrs->q[1] += ( q0 * gyro_x + q2 * gyro_z - q3 * gyro_y) * half_dt;
-    ahrs->q[2] += ( q0 * gyro_y - q1 * gyro_z + q3 * gyro_x) * half_dt;
-    ahrs->q[3] += ( q0 * gyro_z + q1 * gyro_y - q2 * gyro_x) * half_dt;
+    ahrs->q[1] += (q0 * gyro_x + q2 * gyro_z - q3 * gyro_y) * half_dt;
+    ahrs->q[2] += (q0 * gyro_y - q1 * gyro_z + q3 * gyro_x) * half_dt;
+    ahrs->q[3] += (q0 * gyro_z + q1 * gyro_y - q2 * gyro_x) * half_dt;
 
     return MahonyAHRS_NormalizeQuaternion(ahrs);
 }
 
 void MahonyAHRS_GetEulerRadians(const mahony_ahrs_t *ahrs,
-                               float *roll, float *pitch, float *yaw)
+                                float *roll, float *pitch, float *yaw)
 {
     float sin_pitch;
 
@@ -167,7 +167,7 @@ void MahonyAHRS_GetEulerRadians(const mahony_ahrs_t *ahrs,
 
     sin_pitch = 2.0f * (ahrs->q[0] * ahrs->q[2] - ahrs->q[3] * ahrs->q[1]);
     sin_pitch = MahonyAHRS_Clamp(sin_pitch, -1.0f, 1.0f);
-    *pitch = asinf(sin_pitch);
+    *pitch    = asinf(sin_pitch);
 
     *yaw = atan2f(2.0f * (ahrs->q[0] * ahrs->q[3] + ahrs->q[1] * ahrs->q[2]),
                   1.0f - 2.0f * (ahrs->q[2] * ahrs->q[2] + ahrs->q[3] * ahrs->q[3]));

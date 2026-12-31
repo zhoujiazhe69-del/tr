@@ -7,7 +7,7 @@
 #include "board_config.h"
 #include "usart.h"
 
-#define BSP_UART_RX_BUF_SIZE            64U
+#define BSP_UART_RX_BUF_SIZE 64U
 
 static uint8_t rx_buff[BSP_UART_RX_BUF_SIZE];
 static uint8_t rx_parse_buff[BSP_UART_RX_BUF_SIZE];
@@ -36,16 +36,16 @@ static BSP_Status start_debug_receive(BSP_UART_RxCallback callback)
     if (huart3.hdmarx == NULL)
     {
         __HAL_RCC_DMA1_CLK_ENABLE();
-        debug_rx_dma.Instance = DMA1_Stream1;
-        debug_rx_dma.Init.Channel = DMA_CHANNEL_4;
-        debug_rx_dma.Init.Direction = DMA_PERIPH_TO_MEMORY;
-        debug_rx_dma.Init.PeriphInc = DMA_PINC_DISABLE;
-        debug_rx_dma.Init.MemInc = DMA_MINC_ENABLE;
+        debug_rx_dma.Instance                 = DMA1_Stream1;
+        debug_rx_dma.Init.Channel             = DMA_CHANNEL_4;
+        debug_rx_dma.Init.Direction           = DMA_PERIPH_TO_MEMORY;
+        debug_rx_dma.Init.PeriphInc           = DMA_PINC_DISABLE;
+        debug_rx_dma.Init.MemInc              = DMA_MINC_ENABLE;
         debug_rx_dma.Init.PeriphDataAlignment = DMA_PDATAALIGN_BYTE;
-        debug_rx_dma.Init.MemDataAlignment = DMA_MDATAALIGN_BYTE;
-        debug_rx_dma.Init.Mode = DMA_CIRCULAR;
-        debug_rx_dma.Init.Priority = DMA_PRIORITY_LOW;
-        debug_rx_dma.Init.FIFOMode = DMA_FIFOMODE_DISABLE;
+        debug_rx_dma.Init.MemDataAlignment    = DMA_MDATAALIGN_BYTE;
+        debug_rx_dma.Init.Mode                = DMA_CIRCULAR;
+        debug_rx_dma.Init.Priority            = DMA_PRIORITY_LOW;
+        debug_rx_dma.Init.FIFOMode            = DMA_FIFOMODE_DISABLE;
         if (HAL_DMA_Init(&debug_rx_dma) != HAL_OK)
         {
             return BSP_ERROR;
@@ -58,7 +58,7 @@ static BSP_Status start_debug_receive(BSP_UART_RxCallback callback)
 
     debug_rx_callback = callback;
     debug_rx_position = 0U;
-    debug_rx_started = true;
+    debug_rx_started  = true;
     __HAL_UART_CLEAR_IDLEFLAG(&huart3);
     HAL_StatusTypeDef result = HAL_UARTEx_ReceiveToIdle_DMA(&huart3, debug_rx, sizeof(debug_rx));
     if (result != HAL_OK)
@@ -109,10 +109,10 @@ BSP_Status BSP_UART_StartReceive(BSP_UART_Id id, BSP_UART_RxCallback callback)
     const uint32_t mask = __get_PRIMASK();
     __disable_irq();
     __HAL_UART_CLEAR_IDLEFLAG(&huart2);
-    rx_callback = callback;
+    rx_callback     = callback;
     rx_dma_position = 0U;
     uart_rx_started = 1U;
-    result = HAL_UARTEx_ReceiveToIdle_DMA(&huart2, rx_buff, sizeof(rx_buff));
+    result          = HAL_UARTEx_ReceiveToIdle_DMA(&huart2, rx_buff, sizeof(rx_buff));
     if (result == HAL_OK)
     {
         __HAL_DMA_DISABLE_IT(huart2.hdmarx, DMA_IT_HT);
@@ -146,7 +146,7 @@ void HAL_UARTEx_RxEventCallback(UART_HandleTypeDef *huart, uint16_t size)
         }
         const uint16_t position = debug_rx_position;
         if ((size > position) || ((size == DEBUG_RX_SIZE) &&
-            (HAL_UARTEx_GetRxEventType(huart) == HAL_UART_RXEVENT_TC)))
+                                  (HAL_UARTEx_GetRxEventType(huart) == HAL_UART_RXEVENT_TC)))
         {
             const uint16_t start = (position == DEBUG_RX_SIZE) ? 0U : position;
             debug_rx_callback(&debug_rx[start], size - start);

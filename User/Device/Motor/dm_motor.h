@@ -7,33 +7,33 @@
 #include <string.h>
 #include "bsp_can.h"
 
-#define DMReturn_ID                  0x00U     //DM电机返回标识符，通过反馈帧中的电机ID判断是哪一个电机
+#define DMReturn_ID 0x00U  // DM电机返回标识符，通过反馈帧中的电机ID判断是哪一个电机
 
-#define DM4340p1_ID                  0x01U     //自定义电机ID，与上位机设置一致
-#define DM10010L_ID                  0x02U
-#define DM4340p2_ID                  0x03U
-#define DM4310_ID                    0x04U
+#define DM4340p1_ID 0x01U  // 自定义电机ID，与上位机设置一致
+#define DM10010L_ID 0x02U
+#define DM4340p2_ID 0x03U
+#define DM4310_ID   0x04U
 
-#define DM_Mode_MIT                  1U        //MIT模式，位置速度电流环
-#define DM_Mode_Pos_Speed            2U        //位置速度模式
-#define DM_Mode_Speed                3U        //速度模式
-#define DM_Mode_Pos_Speed_Current    4U        //位置速度电流模式
+#define DM_Mode_MIT               1U  // MIT模式，位置速度电流环
+#define DM_Mode_Pos_Speed         2U  // 位置速度模式
+#define DM_Mode_Speed             3U  // 速度模式
+#define DM_Mode_Pos_Speed_Current 4U  // 位置速度电流模式
 
-#define DM_REG_OT_VALUE              2U        //过温保护值
-#define DM_REG_OC_VALUE              3U        //过流保护值
-#define DM_REG_ACC                   4U        //加速度
-#define DM_REG_DEC                   5U        //减速度
-#define DM_REG_MAX_SPD               6U        //最大速度
-#define DM_REG_MST_ID                7U        //反馈帧 CAN ID
-#define DM_REG_TIMEOUT               9U        //超时时间
-#define DM_REG_CTRL_MODE             10U       //控制模式
+#define DM_REG_OT_VALUE  2U   // 过温保护值
+#define DM_REG_OC_VALUE  3U   // 过流保护值
+#define DM_REG_ACC       4U   // 加速度
+#define DM_REG_DEC       5U   // 减速度
+#define DM_REG_MAX_SPD   6U   // 最大速度
+#define DM_REG_MST_ID    7U   // 反馈帧 CAN ID
+#define DM_REG_TIMEOUT   9U   // 超时时间
+#define DM_REG_CTRL_MODE 10U  // 控制模式
 
 /* MIT 通信量程集中在 dm_motor.c，控制层不再传编码上下限。 */
 typedef struct
 {
-    float p_max;                       //位置映射范围 ±p_max，rad
-    float v_max;                       //速度映射范围 ±v_max，rad/s
-    float t_max;                       //扭矩映射范围 ±t_max，N·m
+    float p_max;  // 位置映射范围 ±p_max，rad
+    float v_max;  // 速度映射范围 ±v_max，rad/s
+    float t_max;  // 扭矩映射范围 ±t_max，N·m
 } DM_MIT_Config_t;
 
 /*---------------------------------------------------------------DM电机反馈数据---------------------------------------------------------------*/
@@ -46,11 +46,11 @@ typedef struct
     uint8_t T_Rotor;
     uint8_t ID;
     uint8_t ERR;
-    float position_rad;                //按同一 MIT 配置解码的输出轴位置
-    float speed_rad_s;                 //输出轴速度
-    float torque_nm;                   //输出轴扭矩
-    BSP_CAN_Bus_e can_bus;             //本帧实际接收总线
-    uint32_t rx_ms;                    //本帧到达时间，ms
+    float position_rad;     // 按同一 MIT 配置解码的输出轴位置
+    float speed_rad_s;      // 输出轴速度
+    float torque_nm;        // 输出轴扭矩
+    BSP_CAN_Bus_e can_bus;  // 本帧实际接收总线
+    uint32_t rx_ms;         // 本帧到达时间，ms
     bool received;
 } DM_Motor_msg;
 
@@ -78,7 +78,7 @@ bool DM_Motor_Get_Feedback(BSP_CAN_Bus_e can_bus, uint32_t motor_id, DM_Motor_ms
 uint16_t float_to_uint(float x, float x_min, float x_max, uint8_t bits);
 /* p_des：rad；v_des：rad/s；kp/kd：MIT 增益；t_ff：N·m。返回实际 CAN 发送状态。 */
 BSP_CAN_Status_e CAN_Motor_DM_MIT(BSP_CAN_Bus_e can_bus, uint32_t ID,
-                               float p_des, float v_des, float kp, float kd, float t_ff);
+                                  float p_des, float v_des, float kp, float kd, float t_ff);
 BSP_CAN_Status_e CAN_Motor_DM_Speed(BSP_CAN_Bus_e can_bus, uint32_t id, float speed_rad_s);
 void CAN_Motor_DM_Pos_Speed(BSP_CAN_Bus_e can_bus, uint32_t ID, float p_des, float v_des);
 void CAN_Motor_DM_Pos_Speed_Current(BSP_CAN_Bus_e can_bus, uint32_t ID, float p_des, float v_des, float i_des);

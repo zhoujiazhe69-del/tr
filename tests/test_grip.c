@@ -4,9 +4,11 @@
 #include <string.h>
 
 #include "Arm_control.h"
+#include "arm_dm.h"
 #include "bsp_time.h"
 #include "dji_motor.h"
 #include "dm_motor.h"
+#include "lift.h"
 
 enum
 {
@@ -32,7 +34,7 @@ static float dm_speed;
 static float dm_kp;
 static float dm_kd;
 static float dm_torque;
-static const DM_MIT_Config_t dm4310_range = {12.5f, 30.0f, 10.0f};
+static const DM_MIT_Config_t dm4310_range = { 12.5f, 30.0f, 10.0f };
 static bool received;
 static DM_Motor_msg feedback;
 static BSP_CAN_Status_e dm_status = BSP_CAN_OK;
@@ -82,7 +84,7 @@ BSP_CAN_Status_e DM_Start(BSP_CAN_Bus_e bus, uint8_t mode, uint32_t id)
 
 const DM_MIT_Config_t *DM_Motor_Get_Config(uint32_t id)
 {
-    static const DM_MIT_Config_t ground_range = {12.5f, 10.0f, 28.0f};
+    static const DM_MIT_Config_t ground_range = { 12.5f, 10.0f, 28.0f };
     if (id == GROUND_ID)
     {
         return &ground_range;
@@ -105,7 +107,7 @@ BSP_CAN_Status_e CAN_Motor_DM_Read_Reg(BSP_CAN_Bus_e bus, uint32_t id, uint8_t r
 }
 
 BSP_CAN_Status_e CAN_Motor_DM_MIT(BSP_CAN_Bus_e bus, uint32_t id, float angle, float speed,
-                               float kp, float kd, float torque)
+                                  float kp, float kd, float torque)
 {
     if (id == GROUND_ID)
     {
@@ -113,18 +115,17 @@ BSP_CAN_Status_e CAN_Motor_DM_MIT(BSP_CAN_Bus_e bus, uint32_t id, float angle, f
         if (kp > 0.0f)
         {
             assert(kp == GROUND_KP && kd == GROUND_MIT_KD);
-            assert(kp * fabsf(angle - feedback.position_rad) + kd * fabsf(speed - feedback.speed_rad_s)
-                   <= GROUND_CMD_LIMIT_NM + 0.0001f);
+            assert(kp * fabsf(angle - feedback.position_rad) + kd * fabsf(speed - feedback.speed_rad_s) <= GROUND_CMD_LIMIT_NM + 0.0001f);
         }
         else
         {
             assert(angle == 0.0f && speed == 0.0f && kp == 0.0f && kd == 0.0f);
         }
     }
-    dm_angle = angle;
-    dm_speed = speed;
-    dm_kp = kp;
-    dm_kd = kd;
+    dm_angle  = angle;
+    dm_speed  = speed;
+    dm_kp     = kp;
+    dm_kd     = kd;
     dm_torque = torque;
     return Record_DM(bus, id, COMMAND_MIT);
 }
@@ -140,7 +141,8 @@ BSP_CAN_Status_e CAN_Motor_DM_Write_Reg(BSP_CAN_Bus_e bus, uint32_t id, uint8_t 
 bool DM_Motor_Get_Feedback(BSP_CAN_Bus_e bus, uint32_t id, DM_Motor_msg *data)
 {
     assert((bus == GROUND_CAN && id == GROUND_ID) ||
-           (bus == SKY_ARM_DM_CAN && id == SKY_ARM_DM_ID));
+           (bus == SKY_ARM_DM_CAN && id == SKY_ARM_DM_ID) ||
+           (bus == LIFT1_CAN && id == LIFT1_ID));
     assert(data != NULL);
     *data = feedback;
     return received;
@@ -164,13 +166,13 @@ BSP_CAN_Status_e BSP_CAN_RegisterRxCallback(BSP_CAN_Bus_e bus, BSP_CAN_RxCallbac
 
 static void Feed_Sky(uint16_t ecd, int16_t speed, int16_t current)
 {
-    BSP_CAN_Frame_t frame = {.id = 0x200U + SKY_ID, .length = 8U};
-    frame.data[0] = (uint8_t)(ecd >> 8);
-    frame.data[1] = (uint8_t)ecd;
-    frame.data[2] = (uint8_t)((uint16_t)speed >> 8);
-    frame.data[3] = (uint8_t)speed;
-    frame.data[4] = (uint8_t)((uint16_t)current >> 8);
-    frame.data[5] = (uint8_t)current;
+    BSP_CAN_Frame_t frame = { .id = 0x200U + SKY_ID, .length = 8U };
+    frame.data[0]         = (uint8_t)(ecd >> 8);
+    frame.data[1]         = (uint8_t)ecd;
+    frame.data[2]         = (uint8_t)((uint16_t)speed >> 8);
+    frame.data[3]         = (uint8_t)speed;
+    frame.data[4]         = (uint8_t)((uint16_t)current >> 8);
+    frame.data[5]         = (uint8_t)current;
     callbacks[SKY_CAN](SKY_CAN, &frame);
 }
 
@@ -202,8 +204,7 @@ static void Confirm_Sky_Hold(uint16_t ecd, uint16_t held_ecd, int16_t current)
 
 static void test_sky_grip(void)
 {
-    DJI_Motor_t *const motors[] =
-    {
+    DJI_Motor_t *const motors[] = {
         &motor_2006.ID1, &motor_2006.ID2, &motor_2006.ID3, &motor_2006.ID4,
         &motor_2006.ID5, &motor_2006.ID6, &motor_2006.ID7, &motor_2006.ID8
     };
@@ -230,9 +231,9 @@ static void test_sky_grip(void)
     assert(sky_grip_state == SKY_GRIP_OPENING && motor->target_speed == 1260 && motor->current_out > 0);
 
     /* 张开电流超过阈值时定零，夹取时跨过编码器回绕。 */
-    const uint16_t start = 100U;
+    const uint16_t start   = 100U;
     const uint16_t contact = 8142U;
-    const uint32_t slot = (id - 1U) % 4U;
+    const uint32_t slot    = (id - 1U) % 4U;
     Feed_Sky(start - 10U, 0, -(SKY_ZERO_CURRENT_MA + 1));
     assert(!sky_grip_confirm_zero());
     Feed_Sky(start - 5U, 0, SKY_ZERO_CURRENT_MA);
@@ -306,7 +307,7 @@ static void test_sky_grip(void)
     assert(sky_grip_state == SKY_GRIP_IDLE && motor->current_out == 0);
 
     int32_t start_ecd = motor->total_ecd;
-    uint16_t ecd = new_zero;
+    uint16_t ecd      = new_zero;
     int32_t remaining = SKY_HOME_MAX_TRAVEL_ECD - 1;
     while (remaining >= 2048)
     {
@@ -361,13 +362,13 @@ static void test_sky_grip(void)
 
 static void test_ground_grip(void)
 {
-    dm_calls = 0U;
-    modes = 0U;
-    delays = 0U;
+    dm_calls  = 0U;
+    modes     = 0U;
+    delays    = 0U;
     dm_status = BSP_CAN_BUSY;
     assert(ground_init() == BSP_CAN_BUSY && dm_calls == 1U && delays == 0U);
     dm_status = BSP_CAN_OK;
-    dm_calls = 0U;
+    dm_calls  = 0U;
     assert(ground_init() == BSP_CAN_OK);
     assert(dm_calls == 4U && delays == 3U && modes == 1U);
     assert(dm_log[0] == COMMAND_STOP && dm_log[1] == COMMAND_MODE);
@@ -375,19 +376,19 @@ static void test_ground_grip(void)
 
     assert(dm_kd == 0.0f && GROUND_MAX_SPEED == 3.0f);
     assert(GROUND_KP == 100.0f && GROUND_MIT_KD == 5.0f);
-    assert(GROUND_CMD_LIMIT_NM == 5.0f && GROUND_TRIP_NM == 5.0f);
+    assert(GROUND_CMD_LIMIT_NM == 6.0f && GROUND_TRIP_NM == 6.5f);
     assert(GROUND_TRIP_CONFIRM_MS == 200U);
     const float closed = (GROUND_DIR > 0) ? GROUND_MAX : GROUND_MIN;
 #ifndef GRIP_TEST_CONFIG_H
-    assert(GROUND_ZERO == 1.35f && closed == -1.1f);
+    assert(GROUND_ZERO == 1.35f && closed == -1.2f);
 #endif
     unsigned int sky_calls = dji_calls;
-    received = false;
+    received               = false;
     ground_grip(0.3f);
     assert(dm_calls == 5U && dm_log[4] == COMMAND_MIT && dm_speed == 0.0f);
     assert(dm_kd == 0.0f);
     received = true;
-    feedback = (DM_Motor_msg){.ERR = 1U, .rx_ms = tick_ms, .position_rad = GROUND_ZERO};
+    feedback = (DM_Motor_msg){ .ERR = 1U, .rx_ms = tick_ms, .position_rad = GROUND_ZERO };
     ground_release();
     assert(ground_grip_state == GROUND_GRIP_OPENING && dm_speed == 0.0f);
     assert(dm_angle == GROUND_ZERO && dm_kp == GROUND_KP && dm_kd == GROUND_MIT_KD);
@@ -397,19 +398,19 @@ static void test_ground_grip(void)
 
     /* 静止时限制速度误差，跟随时以 3 rad/s 推进位置。 */
     tick_ms += 2U;
-    feedback.rx_ms = tick_ms;
+    feedback.rx_ms     = tick_ms;
     feedback.torque_nm = 4.0f;
     ground_grip(100.0f);
     assert(dm_speed * GROUND_DIR > 0.0f && fabsf(dm_speed) < GROUND_MAX_SPEED);
     const float estimate = dm_kp * fabsf(dm_angle - GROUND_ZERO) + dm_kd * fabsf(dm_speed);
-    assert(estimate > 4.9f && estimate <= GROUND_CMD_LIMIT_NM);
+    assert(estimate > 5.9f && estimate <= GROUND_CMD_LIMIT_NM);
     feedback.position_rad = dm_angle;
-    feedback.speed_rad_s = GROUND_MAX_SPEED * GROUND_DIR;
+    feedback.speed_rad_s  = GROUND_MAX_SPEED * GROUND_DIR;
     tick_ms += 2U;
     feedback.rx_ms = tick_ms;
     ground_grip(100.0f);
     assert(dm_speed == 3.0f * GROUND_DIR && fabsf(dm_angle - feedback.position_rad - 0.006f * GROUND_DIR) < 0.00001f);
-    feedback.speed_rad_s = 0.0f;
+    feedback.speed_rad_s  = 0.0f;
     feedback.position_rad = closed;
     ground_grip(GROUND_MAX_SPEED);
     assert(ground_grip_state == GROUND_GRIP_HOLDING && dm_angle == closed && dm_speed == 0.0f);
@@ -420,18 +421,18 @@ static void test_ground_grip(void)
     ground_grip(-0.3f);
     assert(ground_grip_state == GROUND_GRIP_OPENING && dm_speed * GROUND_DIR < 0.0f);
     tick_ms += 2U;
-    feedback.rx_ms = tick_ms;
+    feedback.rx_ms       = tick_ms;
     feedback.speed_rad_s = -GROUND_MAX_SPEED * GROUND_DIR;
     ground_release();
     assert(dm_speed == -3.0f * GROUND_DIR && fabsf(dm_angle - closed + 0.006f * GROUND_DIR) < 0.00001f);
     feedback.position_rad = GROUND_ZERO;
-    feedback.speed_rad_s = 0.0f;
+    feedback.speed_rad_s  = 0.0f;
     ground_release();
     assert(dm_angle == GROUND_ZERO && dm_speed == 0.0f && dm_kp == GROUND_KP);
 
-    const float mid = (GROUND_MIN + GROUND_MAX) * 0.5f;
+    const float mid           = (GROUND_MIN + GROUND_MAX) * 0.5f;
     const float custom_target = mid + 0.1f * GROUND_DIR;
-    feedback.position_rad = mid;
+    feedback.position_rad     = mid;
     ground_grip_to(0.3f, custom_target);
     assert(ground_grip_state == GROUND_GRIP_APPROACH && dm_speed == 0.3f * GROUND_DIR);
     feedback.position_rad = custom_target;
@@ -465,10 +466,10 @@ static void test_ground_grip(void)
     tick_ms += 10U;
     ground_grip(GROUND_MAX_SPEED);
     assert(ground_grip_state == GROUND_GRIP_APPROACH && dm_kp == GROUND_KP);
-    feedback.rx_ms = ++tick_ms;
+    feedback.rx_ms     = ++tick_ms;
     feedback.torque_nm = -GROUND_TRIP_NM;
     ground_grip(GROUND_MAX_SPEED);
-    feedback.rx_ms = ++tick_ms;
+    feedback.rx_ms     = ++tick_ms;
     feedback.torque_nm = -GROUND_TRIP_NM - 0.1f;
     ground_grip(GROUND_MAX_SPEED);
     for (uint32_t elapsed = 10U; elapsed < GROUND_TRIP_CONFIRM_MS; elapsed += 10U)
@@ -533,21 +534,21 @@ static void test_ball_grip(void)
     assert(BALL_OPEN_RAD == 1.35f && BALL_GRIP_RAD == -7.5f);
 #endif
     assert(BALL_CLOSE_SPEED_RAD_S == 6.0f);
-    assert(BALL_TRIP_CONFIRM_MS == 100U);
+    assert(BALL_TRIP_NM == 5.0f && BALL_TRIP_CONFIRM_MS == 100U);
     received = true;
-    feedback = (DM_Motor_msg){.ERR = 1U, .rx_ms = tick_ms, .position_rad = BALL_OPEN_RAD};
+    feedback = (DM_Motor_msg){ .ERR = 1U, .rx_ms = tick_ms, .position_rad = BALL_OPEN_RAD };
     assert(ball_grip(true));
     assert(dm_calls == 3U && dm_log[2] == COMMAND_START);
     assert(ball_grip(true) && ground_grip_state == GROUND_GRIP_APPROACH);
     assert(!ground_grip_holding());
     const float close_direction = copysignf(1.0f, BALL_GRIP_RAD - BALL_OPEN_RAD);
-    feedback.speed_rad_s = BALL_CLOSE_SPEED_RAD_S * close_direction;
+    feedback.speed_rad_s        = BALL_CLOSE_SPEED_RAD_S * close_direction;
     tick_ms += 2U;
     feedback.rx_ms = tick_ms;
     assert(ball_grip(true) && dm_speed == BALL_CLOSE_SPEED_RAD_S * close_direction);
     assert(fabsf(dm_angle - BALL_OPEN_RAD - 0.012f * close_direction) < 0.00001f);
     feedback.position_rad = BALL_GRIP_RAD;
-    feedback.speed_rad_s = 0.0f;
+    feedback.speed_rad_s  = 0.0f;
     assert(ball_grip(true) && dm_angle == BALL_GRIP_RAD && dm_speed == 0.0f);
     assert(ground_grip_state == GROUND_GRIP_HOLDING);
     assert(ground_grip_holding());
@@ -560,9 +561,9 @@ static void test_ball_grip(void)
     feedback.rx_ms = tick_ms;
     assert(ball_grip(false) && dm_speed == -GROUND_MAX_SPEED * close_direction);
     feedback.position_rad = BALL_OPEN_RAD;
-    feedback.speed_rad_s = 0.0f;
+    feedback.speed_rad_s  = 0.0f;
     assert(ball_grip(false) && dm_angle == BALL_OPEN_RAD && dm_speed == 0.0f);
-    feedback.torque_nm = GROUND_TRIP_NM + 0.1f;
+    feedback.torque_nm = BALL_TRIP_NM + 0.1f;
     assert(ball_grip(true) && ground_grip_state == GROUND_GRIP_APPROACH);
     for (unsigned int i = 0U; i < 9U; i++)
     {
@@ -585,7 +586,7 @@ static void test_ball_grip(void)
     assert(ball_grip(true) && ground_grip_state == GROUND_GRIP_CLOSE_FAULT);
     assert(dm_kp == 0.0f && dm_kd == 0.0f && dm_torque == 0.0f);
     assert(ground_dm_pause() == BSP_CAN_OK && ground_grip_state == GROUND_GRIP_IDLE);
-    feedback.torque_nm = 0.0f;
+    feedback.torque_nm    = 0.0f;
     feedback.position_rad = GROUND_ZERO;
     ground_grip(0.3f);
     assert(dm_kp == GROUND_KP && dm_speed == 0.3f * GROUND_DIR);
@@ -598,12 +599,12 @@ static void test_ball_grip(void)
 static void Test_Sky_Arm(void)
 {
     const float horizontal = 0.0f;
-    const float upright = 1.5707963f;
-    unsigned int start_dm = dm_calls;
-    received = false;
+    const float upright    = 1.5707963f;
+    unsigned int start_dm  = dm_calls;
+    received               = false;
     sky_init();
     unsigned int start_dji = dji_calls;
-    unsigned int init_dm = dm_calls;
+    unsigned int init_dm   = dm_calls;
     if (SKY_ARM_DM_ID == 0U)
     {
         dm_turnback();
@@ -622,9 +623,9 @@ static void Test_Sky_Arm(void)
         dm_trun();
         assert(dm_calls == init_dm + 2U && dm_kp == 0.0f && dm_torque == 0.0f);
 
-        received = true;
-        feedback.ERR = 1U;
-        feedback.rx_ms = tick_ms;
+        received              = true;
+        feedback.ERR          = 1U;
+        feedback.rx_ms        = tick_ms;
         feedback.position_rad = horizontal;
         sky_dm_hold_position();
         assert(dm_init_angle() && dm_angle == horizontal && dm_speed == 0.0f);
@@ -683,19 +684,18 @@ static void Test_Sky_Arm(void)
         assert(dji_calls == start_dji);
         return;
     }
-    const unsigned int id = SKY_ARM_M3508_ID;
-    DJI_Motor_t *const motors[] =
-    {
+    const unsigned int id       = SKY_ARM_M3508_ID;
+    DJI_Motor_t *const motors[] = {
         &motor_3508.ID1, &motor_3508.ID2, &motor_3508.ID3, &motor_3508.ID4,
         &motor_3508.ID5, &motor_3508.ID6, &motor_3508.ID7, &motor_3508.ID8
     };
     assert(id >= 1U && id <= 8U && id != SKY_ID);
-    DJI_Motor_t *flip = motors[id - 1U];
+    DJI_Motor_t *flip         = motors[id - 1U];
     const unsigned int offset = ((id - 1U) % 4U) * 2U;
     assert(dji_calls == start_dji + 1U && dji_frame.id == (id <= 4U ? 0x200U : 0x1FFU));
     assert(dji_frame.data[offset] == 0U && dji_frame.data[offset + 1U] == 0U);
 
-    BSP_CAN_Frame_t frame = {.id = 0x200U + id, .length = 8U};
+    BSP_CAN_Frame_t frame = { .id = 0x200U + id, .length = 8U };
     callbacks[SKY_ARM_M3508_CAN](SKY_ARM_M3508_CAN, &frame);
     m3508_turn();
     int32_t flip_target = 39328 * (SKY_ARM_M3508_DIR + 0);
@@ -710,13 +710,24 @@ static void Test_Sky_Arm(void)
     /* 未到位再按也从上次目标累加，第五次可越过一整圈。 */
     for (int press = 2; press <= 5; press++)
     {
-        sky_flip_run(true);
+        sky_flip_run(1);
         assert(flip->target_ecd == press * flip_target);
-        sky_flip_run(false);
+        sky_flip_run(0);
         assert(flip->target_ecd == press * flip_target);
     }
 
-    /* 实机 ID 1 和 2 共用一帧，跨组测试则需要两帧。 */
+    sky_flip_return();
+    assert(flip->target_ecd == 0);
+    sky_flip_run(0);
+    assert(flip->target_ecd == 0);
+    sky_flip_run(1);
+    assert(flip->target_ecd == flip_target);
+    sky_flip_run(-1);
+    assert(flip->target_ecd == 0 && flip->current_out * (SKY_ARM_M3508_DIR + 0) < 0);
+    sky_flip_run(-2);
+    assert(flip->target_ecd == -2 * flip_target);
+
+    /* 实机翻转和夹爪共用一帧，跨组测试则需要两帧。 */
     const unsigned int stop_frames = ((id - 1U) / 4U == (SKY_ID - 1U) / 4U) ? 1U : 2U;
     sky_grip(0.5f);
     assert(sky_grip_state == SKY_GRIP_OPENING);
@@ -727,10 +738,54 @@ static void Test_Sky_Arm(void)
     assert(sky_grip_state == SKY_GRIP_IDLE && flip->current_out == 0);
     assert(dm_speed == 0.0f && dm_kp == 0.0f && dm_kd == 0.0f && dm_torque == 0.0f);
     assert(isnan(sky_dm_reference_rad()));
-    feedback.rx_ms = tick_ms;
+    feedback.rx_ms        = tick_ms;
     feedback.position_rad = 0.4f;
     sky_dm_hold_position();
     assert(dm_angle == feedback.position_rad && dm_speed == 0.0f);
+}
+
+static void test_dm_feedback_checks(void)
+{
+    const float tolerance_rad = 0.05f;
+    const float closed_rad    = (GROUND_DIR > 0) ? GROUND_MAX : GROUND_MIN;
+    const unsigned int before = dm_calls;
+
+    received = false;
+    assert(!sky_dm_at_target(true, tolerance_rad));
+    assert(!first_lift_at_target(LIFT1_MID_RAD, tolerance_rad));
+    assert(!grip_dm_at_target(closed_rad, tolerance_rad));
+    assert(!grip_torque_exceeded(2.0f));
+
+    received              = true;
+    feedback              = (DM_Motor_msg){ .ERR = 1U, .rx_ms = tick_ms };
+    feedback.position_rad = SKY_ARM_DM_UPRIGHT_RAD - 0.02f;
+    assert(sky_dm_at_target(true, tolerance_rad) == (SKY_ARM_DM_ID != 0U));
+    assert(!sky_dm_at_target(false, tolerance_rad));
+    feedback.position_rad = SKY_ARM_DM_HORIZONTAL_RAD;
+    assert(sky_dm_at_target(false, tolerance_rad) == (SKY_ARM_DM_ID != 0U));
+
+    feedback.position_rad = LIFT1_ZERO + LIFT1_MID_RAD * LIFT1_DIR + 0.02f;
+    assert(first_lift_at_target(LIFT1_MID_RAD, tolerance_rad) == (LIFT1_ID != 0U));
+    assert(!first_lift_at_target(LIFT1_HIGH_RAD, tolerance_rad));
+    tick_ms += ARM_DM_FEEDBACK_MS;
+    assert(!first_lift_at_target(LIFT1_MID_RAD, tolerance_rad));
+
+    feedback.rx_ms        = tick_ms;
+    feedback.position_rad = closed_rad;
+    assert(grip_dm_at_target(closed_rad, tolerance_rad));
+    assert(!grip_dm_at_target(closed_rad, -tolerance_rad));
+    assert(!grip_dm_at_target(NAN, tolerance_rad));
+    feedback.position_rad = GROUND_ZERO;
+    feedback.torque_nm    = -2.5f;
+    assert(!grip_dm_at_target(closed_rad, tolerance_rad));
+    assert(grip_torque_exceeded(2.0f) && !grip_torque_exceeded(2.5f));
+    feedback.ERR = 0U;
+    assert(!grip_torque_exceeded(2.0f));
+    feedback.ERR          = 1U;
+    feedback.position_rad = closed_rad;
+    tick_ms += GROUND_FEEDBACK_MS;
+    assert(!grip_dm_at_target(closed_rad, tolerance_rad) && !grip_torque_exceeded(2.0f));
+    assert(dm_calls == before);
 }
 
 int main(void)
@@ -745,6 +800,7 @@ int main(void)
     test_ground_grip();
     test_ball_grip();
     Test_Sky_Arm();
+    test_dm_feedback_checks();
     puts("Gripper and sky arm checks passed");
     return 0;
 }

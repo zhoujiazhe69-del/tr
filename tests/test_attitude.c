@@ -88,12 +88,12 @@ BSP_CAN_Status_e CAN_Motor_DM_Read_Reg(BSP_CAN_Bus_e bus, uint32_t id, uint8_t r
 }
 
 BSP_CAN_Status_e CAN_Motor_DM_MIT(BSP_CAN_Bus_e bus, uint32_t id,
-                               float angle, float speed, float kp, float kd, float torque)
+                                  float angle, float speed, float kp, float kd, float torque)
 {
-    dm_angle = angle;
-    dm_speed = speed;
-    dm_kp = kp;
-    dm_kd = kd;
+    dm_angle  = angle;
+    dm_speed  = speed;
+    dm_kp     = kp;
+    dm_kd     = kd;
     dm_torque = torque;
     return Record_DM(bus, id, COMMAND_MIT);
 }
@@ -115,13 +115,13 @@ BSP_CAN_Status_e BSP_CAN_RegisterRxCallback(BSP_CAN_Bus_e bus, BSP_CAN_RxCallbac
 
 static void Feed_DJI_Current(uint32_t id, uint16_t ecd, int16_t speed, int16_t current)
 {
-    BSP_CAN_Frame_t frame = {.id = 0x200U + id, .length = 8U};
-    frame.data[0] = (uint8_t)(ecd >> 8);
-    frame.data[1] = (uint8_t)ecd;
-    frame.data[2] = (uint8_t)((uint16_t)speed >> 8);
-    frame.data[3] = (uint8_t)speed;
-    frame.data[4] = (uint8_t)((uint16_t)current >> 8);
-    frame.data[5] = (uint8_t)current;
+    BSP_CAN_Frame_t frame = { .id = 0x200U + id, .length = 8U };
+    frame.data[0]         = (uint8_t)(ecd >> 8);
+    frame.data[1]         = (uint8_t)ecd;
+    frame.data[2]         = (uint8_t)((uint16_t)speed >> 8);
+    frame.data[3]         = (uint8_t)speed;
+    frame.data[4]         = (uint8_t)((uint16_t)current >> 8);
+    frame.data[5]         = (uint8_t)current;
     assert(callbacks[LIFT_CAN] != NULL);
     callbacks[LIFT_CAN](LIFT_CAN, &frame);
 }
@@ -133,8 +133,7 @@ static void Feed_DJI(uint32_t id, uint16_t ecd, int16_t speed)
 
 int main(void)
 {
-    DJI_Motor_t *const motors[] =
-    {
+    DJI_Motor_t *const motors[] = {
         &motor_3508.ID1, &motor_3508.ID2, &motor_3508.ID3, &motor_3508.ID4,
         &motor_3508.ID5, &motor_3508.ID6, &motor_3508.ID7, &motor_3508.ID8
     };
@@ -161,8 +160,8 @@ int main(void)
     dm_status = BSP_CAN_BUSY;
     assert(lift_init() == BSP_CAN_BUSY && dm_calls == 2U && delays == 1U);
     dm_status = BSP_CAN_OK;
-    dm_calls = 0U;
-    delays = 0U;
+    dm_calls  = 0U;
+    delays    = 0U;
     assert(lift_init() == BSP_CAN_OK);
     assert(dm_calls == 4U && delays == 3U);
     assert(dm_log[0] == COMMAND_STOP && dm_log[1] == COMMAND_MODE);
@@ -170,7 +169,7 @@ int main(void)
     assert(dm_angle == 0.0f && dm_kp == 0.0f && dm_kd == 0.0f);
     assert(dm_speed == 0.0f && dm_torque == 0.0f);
 
-    lift_feedback = (DM_Motor_msg){.received = true, .ERR = 1U, .position_rad = LIFT1_MID_RAD};
+    lift_feedback = (DM_Motor_msg){ .received = true, .ERR = 1U, .position_rad = LIFT1_MID_RAD };
     first_lift(LIFT1_HIGH_RAD);
     assert(dm_angle == LIFT1_ZERO + LIFT1_HIGH_RAD * LIFT1_DIR);
     assert(dm_kp == LIFT1_KP && dm_kd == LIFT1_KD);
@@ -193,7 +192,7 @@ int main(void)
     assert(motor->target_ecd == LIFT2_ZERO + 25037 * LIFT2_DIR);
     assert(motor->angle_pid->set == (float)motor->target_ecd && motor->current_out > 0);
     assert(dji_frame.id == ((id <= 4U) ? 0x200U : 0x1FFU));
-    uint32_t slot = (id - 1U) % 4U;
+    uint32_t slot  = (id - 1U) % 4U;
     int16_t output = (int16_t)(((uint16_t)dji_frame.data[slot * 2U] << 8) | dji_frame.data[slot * 2U + 1U]);
     assert(output == motor->current_out);
 
@@ -237,7 +236,7 @@ int main(void)
     test_irq_mask = 1U;
     assert(!second_lift_run(LIFT2_LEVEL_3, LIFT2_LEVEL_3_ECD));
     assert(test_irq_mask == 1U && motor->current_out == 0);
-    test_irq_mask = 0U;
+    test_irq_mask          = 0U;
     const int32_t zero_ecd = motor->total_ecd;
 
     assert(second_lift_run(LIFT2_LEVEL_3, LIFT2_LEVEL_3_ECD));
@@ -271,12 +270,12 @@ int main(void)
 
     /* 退出抬升模式清除两级输出，切回后沿用已经确认的零点。 */
     assert(first_lift_stop() == BSP_CAN_OK && dm_calls == 8U);
-    lift_feedback.ERR = 4U;
+    lift_feedback.ERR   = 4U;
     lift_feedback.rx_ms = tick_ms;
     first_lift(LIFT1_HIGH_RAD);
     assert(dm_calls == 9U && dm_kp == 0.0f && dm_torque == 0.0f);
     tick_ms += 100U;
-    lift_feedback.ERR = 0U;
+    lift_feedback.ERR   = 0U;
     lift_feedback.rx_ms = tick_ms;
     first_lift(LIFT1_HIGH_RAD);
     assert(dm_calls == 10U && dm_log[9] == COMMAND_START);
@@ -298,16 +297,22 @@ int main(void)
     Feed_DJI(id, (uint16_t)(zero_single_ecd + 100U), 0);
     second_lift_hold();
     assert(motor->target_ecd == held_ecd && motor->current_out < 0);
+    assert(!second_lift_position_ecd(-53542, 256U));
+    assert(motor->target_ecd == -53542 && motor->current_out < 0);
+    const int32_t arrived_ecd = motor->total_ecd;
+    assert(second_lift_position_ecd(arrived_ecd, 0U));
+    tick_ms += 100U;
+    assert(!second_lift_position_ecd(arrived_ecd, 0U) && motor->current_out == 0);
     second_lift_init();
     assert(!second_lift_run(LIFT2_LEVEL_3, LIFT2_LEVEL_3_ECD));
     assert(motor->target_speed < 0 && motor->speed_pid->max_out == LIFT2_ZERO_LIMIT_RAW);
 
     /* 即使启动时 CAN 一直忙，等待遥控也能逐步完成配置、使能。 */
-    dm_calls = 0U;
+    dm_calls  = 0U;
     dm_status = BSP_CAN_BUSY;
     assert(lift_init() == BSP_CAN_BUSY);
-    dm_calls = 0U;
-    dm_status = BSP_CAN_OK;
+    dm_calls               = 0U;
+    dm_status              = BSP_CAN_OK;
     lift_feedback.received = false;
     for (int i = 0; i < 4; i++)
     {
@@ -322,7 +327,7 @@ int main(void)
     tick_ms += 80U;
     first_lift_standby();
     assert(dm_log[5] == COMMAND_START);
-    lift_feedback = (DM_Motor_msg){.received = true, .ERR = 1U, .rx_ms = tick_ms};
+    lift_feedback = (DM_Motor_msg){ .received = true, .ERR = 1U, .rx_ms = tick_ms };
     first_lift_standby();
     assert(dm_log[6] == COMMAND_MIT && dm_kp == 0.0f && dm_torque == 0.0f);
     first_lift(LIFT1_HIGH_RAD);

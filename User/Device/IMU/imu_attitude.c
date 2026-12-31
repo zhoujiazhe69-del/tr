@@ -7,20 +7,20 @@
 #include "bmi088.h"
 #include "bsp_time.h"
 
-#define IMU_GRAVITY_MPS2                    9.80665f
-#define IMU_RAD_TO_DEG                      57.295779513082320876f
-#define IMU_UPDATE_FREQUENCY_HZ             1000U
-#define IMU_CALIBRATION_SAMPLE_COUNT        3000U
-#define IMU_CALIBRATION_GYRO_LIMIT_RAD_S    0.0872664626f
-#define IMU_CALIBRATION_ACCEL_ERROR_MPS2   (IMU_GRAVITY_MPS2 * 0.15f)
-#define IMU_STATIONARY_GYRO_LIMIT_RAD_S     0.0261799388f
-#define IMU_STATIONARY_ACCEL_ERROR_MPS2    (IMU_GRAVITY_MPS2 * 0.08f)
-#define IMU_STATIONARY_CONFIRM_SAMPLES      500U
-#define IMU_BIAS_TRACKING_TIME_CONSTANT_S   5.0f
-#define IMU_ACCEL_FULL_WEIGHT_ERROR_MPS2   (IMU_GRAVITY_MPS2 * 0.05f)
-#define IMU_ACCEL_ZERO_WEIGHT_ERROR_MPS2   (IMU_GRAVITY_MPS2 * 0.20f)
-#define IMU_MAHONY_KP                       2.5f
-#define IMU_MIN_ACCEL_NORM_MPS2             1.0e-3f
+#define IMU_GRAVITY_MPS2                  9.80665f
+#define IMU_RAD_TO_DEG                    57.295779513082320876f
+#define IMU_UPDATE_FREQUENCY_HZ           1000U
+#define IMU_CALIBRATION_SAMPLE_COUNT      3000U
+#define IMU_CALIBRATION_GYRO_LIMIT_RAD_S  0.0872664626f
+#define IMU_CALIBRATION_ACCEL_ERROR_MPS2  (IMU_GRAVITY_MPS2 * 0.15f)
+#define IMU_STATIONARY_GYRO_LIMIT_RAD_S   0.0261799388f
+#define IMU_STATIONARY_ACCEL_ERROR_MPS2   (IMU_GRAVITY_MPS2 * 0.08f)
+#define IMU_STATIONARY_CONFIRM_SAMPLES    500U
+#define IMU_BIAS_TRACKING_TIME_CONSTANT_S 5.0f
+#define IMU_ACCEL_FULL_WEIGHT_ERROR_MPS2  (IMU_GRAVITY_MPS2 * 0.05f)
+#define IMU_ACCEL_ZERO_WEIGHT_ERROR_MPS2  (IMU_GRAVITY_MPS2 * 0.20f)
+#define IMU_MAHONY_KP                     2.5f
+#define IMU_MIN_ACCEL_NORM_MPS2           1.0e-3f
 
 static float IMU_Attitude_VectorNorm(const float vector[3])
 {
@@ -101,7 +101,7 @@ bool IMU_Attitude_FilterInit(imu_attitude_filter_t *filter,
     memset(filter, 0, sizeof(*filter));
     MahonyAHRS_Init(&filter->ahrs, IMU_MAHONY_KP);
 
-    roll = atan2f(accel_body[1], accel_body[2]);
+    roll  = atan2f(accel_body[1], accel_body[2]);
     pitch = atan2f(-accel_body[0],
                    sqrtf(accel_body[1] * accel_body[1] + accel_body[2] * accel_body[2]));
     if (!MahonyAHRS_SetEulerRadians(&filter->ahrs, roll, pitch, 0.0f))
@@ -115,16 +115,16 @@ bool IMU_Attitude_FilterInit(imu_attitude_filter_t *filter,
     }
 
     MahonyAHRS_GetEulerRadians(&filter->ahrs, &roll, &pitch, &yaw);
-    filter->raw_yaw_deg = yaw * IMU_RAD_TO_DEG;
-    filter->yaw_offset_deg = filter->raw_yaw_deg;
-    filter->previous_yaw_deg = 0.0f;
-    filter->yaw_initialized = true;
-    filter->output.roll_deg = roll * IMU_RAD_TO_DEG;
-    filter->output.pitch_deg = pitch * IMU_RAD_TO_DEG;
-    filter->output.yaw_deg = 0.0f;
+    filter->raw_yaw_deg          = yaw * IMU_RAD_TO_DEG;
+    filter->yaw_offset_deg       = filter->raw_yaw_deg;
+    filter->previous_yaw_deg     = 0.0f;
+    filter->yaw_initialized      = true;
+    filter->output.roll_deg      = roll * IMU_RAD_TO_DEG;
+    filter->output.pitch_deg     = pitch * IMU_RAD_TO_DEG;
+    filter->output.yaw_deg       = 0.0f;
     filter->output.yaw_total_deg = 0.0f;
     filter->output.temperature_c = temperature_c;
-    filter->output.calibrated = true;
+    filter->output.calibrated    = true;
     return true;
 }
 
@@ -163,8 +163,8 @@ bool IMU_Attitude_FilterUpdate(imu_attitude_filter_t *filter,
         gyro_corrected[index] = gyro_body[index] - filter->output.gyro_bias[index];
     }
 
-    gyro_norm = IMU_Attitude_VectorNorm(gyro_corrected);
-    accel_norm = IMU_Attitude_VectorNorm(accel_body);
+    gyro_norm   = IMU_Attitude_VectorNorm(gyro_corrected);
+    accel_norm  = IMU_Attitude_VectorNorm(accel_body);
     accel_error = fabsf(accel_norm - IMU_GRAVITY_MPS2);
 
     if ((gyro_norm <= IMU_STATIONARY_GYRO_LIMIT_RAD_S) &&
@@ -205,21 +205,21 @@ bool IMU_Attitude_FilterUpdate(imu_attitude_filter_t *filter,
 
     MahonyAHRS_GetEulerRadians(&filter->ahrs, &roll, &pitch, &yaw);
     filter->raw_yaw_deg = yaw * IMU_RAD_TO_DEG;
-    relative_yaw_deg = IMU_Attitude_WrapDegrees(filter->raw_yaw_deg - filter->yaw_offset_deg);
+    relative_yaw_deg    = IMU_Attitude_WrapDegrees(filter->raw_yaw_deg - filter->yaw_offset_deg);
 
     if (!filter->yaw_initialized)
     {
         filter->previous_yaw_deg = relative_yaw_deg;
-        filter->yaw_initialized = true;
+        filter->yaw_initialized  = true;
     }
 
     yaw_delta_deg = IMU_Attitude_WrapDegrees(relative_yaw_deg - filter->previous_yaw_deg);
     filter->output.yaw_total_deg += yaw_delta_deg;
     filter->previous_yaw_deg = relative_yaw_deg;
 
-    filter->output.roll_deg = roll * IMU_RAD_TO_DEG;
-    filter->output.pitch_deg = pitch * IMU_RAD_TO_DEG;
-    filter->output.yaw_deg = relative_yaw_deg;
+    filter->output.roll_deg      = roll * IMU_RAD_TO_DEG;
+    filter->output.pitch_deg     = pitch * IMU_RAD_TO_DEG;
+    filter->output.yaw_deg       = relative_yaw_deg;
     filter->output.temperature_c = temperature_c;
     filter->output.update_count++;
     return true;
@@ -232,11 +232,11 @@ void IMU_Attitude_FilterResetYaw(imu_attitude_filter_t *filter)
         return;
     }
 
-    filter->yaw_offset_deg = filter->raw_yaw_deg;
-    filter->previous_yaw_deg = 0.0f;
-    filter->output.yaw_deg = 0.0f;
+    filter->yaw_offset_deg       = filter->raw_yaw_deg;
+    filter->previous_yaw_deg     = 0.0f;
+    filter->output.yaw_deg       = 0.0f;
     filter->output.yaw_total_deg = 0.0f;
-    filter->yaw_initialized = true;
+    filter->yaw_initialized      = true;
 }
 
 static imu_attitude_filter_t IMU_Attitude_Filter;
@@ -267,7 +267,7 @@ static void IMU_Attitude_ResetCalibration(void)
     memset(IMU_Attitude_CalibrationAccelSum,
            0,
            sizeof(IMU_Attitude_CalibrationAccelSum));
-    IMU_Attitude_CalibrationTemperatureSum = 0.0f;
+    IMU_Attitude_CalibrationTemperatureSum  = 0.0f;
     IMU_Attitude_CalibrationAcceptedSamples = 0U;
 }
 
@@ -336,7 +336,7 @@ uint8_t IMU_Attitude_Init(void)
         return sensor_error;
     }
 
-    IMU_Attitude_LastCycle = BSP_GetCycleCount();
+    IMU_Attitude_LastCycle   = BSP_GetCycleCount();
     IMU_Attitude_Initialized = true;
     return IMU_ATTITUDE_OK;
 }
@@ -357,8 +357,8 @@ uint8_t IMU_Attitude_Update(void)
         return IMU_ATTITUDE_NOT_INITIALIZED;
     }
 
-    current_cycle = BSP_GetCycleCount();
-    elapsed_cycles = current_cycle - IMU_Attitude_LastCycle;
+    current_cycle        = BSP_GetCycleCount();
+    elapsed_cycles       = current_cycle - IMU_Attitude_LastCycle;
     update_period_cycles = BSP_GetCpuFrequencyHz() / IMU_UPDATE_FREQUENCY_HZ;
     if (elapsed_cycles < update_period_cycles)
     {
@@ -366,7 +366,7 @@ uint8_t IMU_Attitude_Update(void)
     }
 
     IMU_Attitude_LastCycle = current_cycle;
-    dt = (float)elapsed_cycles / (float)BSP_GetCpuFrequencyHz();
+    dt                     = (float)elapsed_cycles / (float)BSP_GetCpuFrequencyHz();
 
     sensor_error = BMI088_Read(gyro, accel, &temperature_c);
     if (sensor_error != BMI088_OK)

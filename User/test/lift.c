@@ -9,7 +9,7 @@
 #include "main.h"
 
 /* ---------------- 一级抬升：DM4340P MIT ---------------- */
-static Arm_Dm_t lift_dm = {.bus = LIFT1_CAN, .id = LIFT1_ID};
+static Arm_Dm_t lift_dm = { .bus = LIFT1_CAN, .id = LIFT1_ID };
 volatile BSP_CAN_Status_e lift1_can_status;
 static float lift1_hold_rad = NAN;
 
@@ -36,16 +36,15 @@ static void first_lift_position(float pos, bool hold)
         }
         pos = lift1_hold_rad;
     }
-    const float speed = hold ? 0.0f :
-                        fmaxf(-LIFT1_SPEED_RAD_S, fminf(LIFT1_SPEED_RAD_S, pos - feedback.position_rad));
-    lift1_can_status = CAN_Motor_DM_MIT(LIFT1_CAN, LIFT1_ID, pos, speed,
-                                       LIFT1_KP, LIFT1_KD, LIFT1_TORQUE_FF_NM);
+    const float speed = hold ? 0.0f : fmaxf(-LIFT1_SPEED_RAD_S, fminf(LIFT1_SPEED_RAD_S, pos - feedback.position_rad));
+    lift1_can_status  = CAN_Motor_DM_MIT(LIFT1_CAN, LIFT1_ID, pos, speed,
+                                         LIFT1_KP, LIFT1_KD, LIFT1_TORQUE_FF_NM);
 }
 
 void first_lift(float angle)
 {
     lift1_hold_rad = NAN;
-    first_lift_position(LIFT1_ZERO + angle * LIFT1_DIR, false);
+    first_lift_position(first_lift_target_rad(angle), false);
 }
 
 void first_lift_hold(void)
@@ -63,6 +62,9 @@ BSP_CAN_Status_e first_lift_stop(void)
 }
 
 /* ---------------- 二级抬升：M3508 ---------------- */
+#define LIFT2_POSITION_TOLERANCE_RPM 30    // 到位时允许的转子转速，rpm
+#define LIFT2_POSITION_FEEDBACK_MS   100U  // 累计编码位置反馈有效时间，ms
+
 typedef enum
 {
     LIFT2_NEED_ZERO,
@@ -82,7 +84,7 @@ static bool lift_speed_tuned;
 
 static void lift_speed_pid_init(bool zeroing)
 {
-    PID_t *pid = lift_motor->speed_pid;
+    PID_t *pid        = lift_motor->speed_pid;
     const float limit = zeroing ? LIFT2_ZERO_LIMIT_RAW : M3508_OUTPUT_MAX;
 
     /* 调参后沿用已设增益，寻零和定位仍用各自的电流限幅。 */
@@ -102,15 +104,15 @@ static void lift_speed_pid_init(bool zeroing)
 
 DJI_Motor_t *second_lift_init_motor(uint8_t id)
 {
-    static DJI_Motor_t *const motors[] =
-    {
+    static DJI_Motor_t *const motors[] = {
         &motor_3508.ID1, &motor_3508.ID2, &motor_3508.ID3, &motor_3508.ID4,
         &motor_3508.ID5, &motor_3508.ID6, &motor_3508.ID7, &motor_3508.ID8
     };
-    lift_motor = NULL;
-    lift_state = LIFT2_NEED_ZERO;
-    lift2_holding = false;
+    lift_motor       = NULL;
+    lift_state       = LIFT2_NEED_ZERO;
+    lift2_holding    = false;
     lift_speed_tuned = false;
+    lift_rx_count    = 0U;
     if ((id >= 1U) && (id <= 8U))
     {
         lift_motor = motors[id - 1U];
@@ -135,11 +137,11 @@ void second_lift_set_speed_pid(float kp, float ki, float kd)
         return;
     }
     lift_speed_tuned = true;
-    PID_t *pid = lift_motor->speed_pid;
-    pid->kp = kp;
-    pid->ki = ki;
-    pid->kd = kd;
-    pid->max_iout = pid->max_out;
+    PID_t *pid       = lift_motor->speed_pid;
+    pid->kp          = kp;
+    pid->ki          = ki;
+    pid->kd          = kd;
+    pid->max_iout    = pid->max_out;
     if (ki == 0.0f)
     {
         pid->iout = 0.0f;
@@ -205,10 +207,44 @@ void second_lift(float angle)
     }
 
     /* 原角度入口继续使用配置零位。 */
-    const float ecd = angle * LIFT2_DIR * LIFT2_RATIO * 8192.0f / 6.28318530718f;
-    lift_motor->target_ecd = LIFT2_ZERO + (int32_t)ecd;
+    const float ecd               = angle * LIFT2_DIR * LIFT2_RATIO * 8192.0f / 6.28318530718f;
+    lift_motor->target_ecd        = LIFT2_ZERO + (int32_t)ecd;
     const DJI_Control_Mode_e mode = (lift_motor->first_receive == 0U) ? SPEED_CONTROL : ANGLE_CONTROL;
     DJI_CAN_Send_Motor(LIFT_CAN, lift_motor, mode);
+}
+
+bool second_lift_position_ecd(int32_t target_ecd, uint32_t tolerance_ecd)
+{
+    if (lift_motor == NULL)
+    {
+        return false;
+    }
+
+    const uint32_t mask = __get_PRIMASK();
+    __disable_irq();
+    const uint32_t count = lift_motor->feedback_count;
+    const int32_t ecd    = lift_motor->total_ecd;
+    const int16_t speed  = lift_motor->speed;
+    __set_PRIMASK(mask);
+
+    const uint32_t now = BSP_GetTickMs();
+    if (count != lift_rx_count)
+    {
+        lift_rx_count   = count;
+        lift_last_rx_ms = now;
+    }
+    if ((count == 0U) || (now - lift_last_rx_ms >= LIFT2_POSITION_FEEDBACK_MS))
+    {
+        second_lift_stop();
+        return false;
+    }
+
+    lift_motor->target_ecd = target_ecd;
+    DJI_CAN_Send_Motor(LIFT_CAN, lift_motor, ANGLE_CONTROL);
+
+    const int64_t error = (int64_t)target_ecd - ecd;
+    return (error >= -(int64_t)tolerance_ecd) && (error <= (int64_t)tolerance_ecd) &&
+           (speed >= -LIFT2_POSITION_TOLERANCE_RPM) && (speed <= LIFT2_POSITION_TOLERANCE_RPM);
 }
 
 static bool lift_find_zero(void)
@@ -216,10 +252,10 @@ static bool lift_find_zero(void)
     /* 从同一帧取得电流和编码值，正常反馈到达前保持零输出。 */
     const uint32_t mask = __get_PRIMASK();
     __disable_irq();
-    const bool received = (lift_motor->first_receive != 0U);
-    const uint32_t count = lift_motor->feedback_count;
+    const bool received   = (lift_motor->first_receive != 0U);
+    const uint32_t count  = lift_motor->feedback_count;
     const int16_t current = lift_motor->current;
-    const int32_t ecd = lift_motor->total_ecd;
+    const int32_t ecd     = lift_motor->total_ecd;
     __set_PRIMASK(mask);
     if (!received)
     {
@@ -229,8 +265,8 @@ static bool lift_find_zero(void)
 
     if (lift_state != LIFT2_ZEROING)
     {
-        lift_state = LIFT2_ZEROING;
-        lift_rx_count = count;
+        lift_state        = LIFT2_ZEROING;
+        lift_rx_count     = count;
         lift_over_current = false;
         lift_speed_pid_init(true);
         PID_Clear(lift_motor->angle_pid);
@@ -244,8 +280,8 @@ static bool lift_find_zero(void)
     }
     if (count != lift_rx_count)
     {
-        lift_rx_count = count;
-        lift_last_rx_ms = now;
+        lift_rx_count              = count;
+        lift_last_rx_ms            = now;
         const int32_t home_current = (LIFT2_ZERO_RPM < 0.0f) ? -current : current;
         if (home_current <= LIFT2_ZERO_CURRENT_RAW)
         {
@@ -253,13 +289,13 @@ static bool lift_find_zero(void)
         }
         else if (!lift_over_current)
         {
-            lift_over_current = true;
+            lift_over_current  = true;
             lift_over_since_ms = now;
         }
         else if (now - lift_over_since_ms >= LIFT2_ZERO_CONFIRM_MS)
         {
             lift_zero_ecd = ecd;
-            lift_state = LIFT2_ZEROED;
+            lift_state    = LIFT2_ZEROED;
             lift_speed_pid_init(false);
             lift_motor->target_speed = 0;
             DJI_CAN_Send_Motor(LIFT_CAN, lift_motor, ZERO_OUTPUT);
@@ -308,7 +344,7 @@ bool second_lift_run(Lift2_Level_e level, int32_t target_ecd)
         return false;
     }
 
-    lift2_holding = false;
+    lift2_holding          = false;
     lift_motor->target_ecd = (int32_t)target;
     DJI_CAN_Send_Motor(LIFT_CAN, lift_motor, ANGLE_CONTROL);
     return true;
